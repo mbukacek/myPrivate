@@ -1,0 +1,151 @@
+overall_pick,round,pick_in_round,fantasy_team,player,pos,nfl_team,ctp,vor,espn_rank,espn_pos_rank,value_tag,quality
+1,1,1,Hunting both sides,Jahmyr Gibbs,RB,DET,300.3,164.4,1,1,FAIR,FULL_ESPN_CLAY
+2,1,2,Team Minion,Saquon Barkley,RB,PHI,235.8,99.9,15,8,FAIR,FULL_ESPN_CLAY
+3,1,3,London Breeces Falling Down,Bijan Robinson,RB,ATL,280.2,144.3,2,2,FAIR,FULL_ESPN_CLAY
+4,1,4,CzechMate,Puka Nacua,WR,LAR,241.3,135.4,4,2,FAIR,FULL_ESPN_CLAY
+5,1,5,Repeaters,Ja'Marr Chase,WR,CIN,224.6,118.7,3,1,FAIR,FULL_ESPN_CLAY
+6,1,6,Burghsfinest 412,Christian McCaffrey,RB,SF,268.2,132.3,6,3,FAIR,FULL_ESPN_CLAY
+7,1,7,Champa Bay,Jaxon Smith-Njigba,WR,SEA,217.9,112.0,5,3,FAIR,FULL_ESPN_CLAY
+8,1,8,Bahama Knight,Jonathan Taylor,RB,IND,272,136.1,7,4,FAIR,FULL_ESPN_CLAY
+9,1,9,Cheaters always win,Derrick Henry,RB,BAL,260.4,124.5,11,5,FAIR,FULL_ESPN_CLAY
+10,1,10,Joseph's Scary Team,James Cook III,RB,BUF,250.1,114.2,12,6,FAIR,FULL_ESPN_CLAY
+11,2,1,Joseph's Scary Team,CeeDee Lamb,WR,DAL,197.4,91.5,9,5,FAIR,FULL_ESPN_CLAY
+12,2,2,Cheaters always win,Amon-Ra St. Brown,WR,DET,210.7,104.8,8,4,FAIR,FULL_ESPN_CLAY
+13,2,3,Bahama Knight,Justin Jefferson,WR,MIN,186.7,80.8,10,6,FAIR,FULL_ESPN_CLAY
+14,2,4,Champa Bay,De'Von Achane,RB,MIA,232.9,97.0,13,7,FAIR,FULL_ESPN_CLAY
+15,2,5,Burghsfinest 412,Ashton Jeanty,RB,LV,219.4,83.5,16,9,FAIR,FULL_ESPN_CLAY
+16,2,6,Repeaters,Drake London,WR,ATL,172,66.1,14,7,FAIR,FULL_ESPN_CLAY
+17,2,7,CzechMate,Josh Allen,QB,BUF,431.5,85.1,36,1,FAIR,FULL_ESPN_CLAY
+18,2,8,London Breeces Falling Down,Jeremiyah Love,RB,ARI,216.4,80.5,17,10,FAIR,FULL_ESPN_CLAY
+19,2,9,Team Minion,DeVonta Smith,WR,PHI,152,46.1,43,19,FAIR,FULL_ESPN_CLAY
+20,2,10,Hunting both sides,Chase Brown,RB,CIN,210.1,74.2,23,14,FAIR,FULL_ESPN_CLAY
+21,3,1,Hunting both sides,Kenneth Walker III,RB,KC,230.4,94.5,18,11,FAIR,FULL_ESPN_CLAY
+22,3,2,Team Minion,Nico Collins,WR,HOU,165.8,59.9,25,9,FAIR,FULL_ESPN_CLAY
+23,3,3,London Breeces Falling Down,Omarion Hampton,RB,LAC,213.2,77.3,19,12,FAIR,FULL_ESPN_CLAY
+24,3,4,CzechMate,Javonte Williams,RB,DAL,227.8,91.9,32,16,FAIR,FULL_ESPN_CLAY
+25,3,5,Repeaters,Trey McBride,TE,ARI,136.2,30.3,20,1,FAIR,FULL_ESPN_CLAY
+26,3,6,Burghsfinest 412,George Pickens,WR,DAL,163.3,57.4,28,12,FAIR,FULL_ESPN_CLAY
+27,3,7,Champa Bay,Brock Bowers,TE,LV,146,40.1,21,2,FAIR,FULL_ESPN_CLAY
+28,3,8,Bahama Knight,Breece Hall,RB,NYJ,225.8,89.9,22,13,FAIR,FULL_ESPN_CLAY
+29,3,9,Cheaters always win,Travis Etienne Jr.,RB,NO,204.1,68.2,37,17,FAIR,FULL_ESPN_CLAY
+30,3,10,Joseph's Scary Team,A.J. Brown,WR,NE,167.9,62.0,26,10,FAIR,FULL_ESPN_CLAY
+31,4,1,Joseph's Scary Team,Tyler Warren,TE,IND,129.4,23.5,50,4,FAIR,FULL_ESPN_CLAY
+32,4,2,Cheaters always win,Lamar Jackson,QB,BAL,382.8,36.4,56,3,FAIR,FULL_ESPN_CLAY
+33,4,3,Bahama Knight,Rashee Rice,WR,KC,171.1,65.2,24,8,FAIR,FULL_ESPN_CLAY
+34,4,4,Champa Bay,Chris Olave,WR,NO,163.7,57.8,29,13,FAIR,FULL_ESPN_CLAY
+35,4,5,Burghsfinest 412,Davante Adams,WR,LAR,168.2,62.3,31,14,FAIR,FULL_ESPN_CLAY
+36,4,6,Repeaters,Malik Nabers,WR,NYG,162,56.1,27,11,FAIR,FULL_ESPN_CLAY
+37,4,7,CzechMate,Kyren Williams,RB,LAR,202.5,66.6,38,18,FAIR,FULL_ESPN_CLAY
+38,4,8,London Breeces Falling Down,Zay Flowers,WR,BAL,161.4,55.5,35,17,FAIR,FULL_ESPN_CLAY
+39,4,9,Team Minion,Joe Burrow,QB,CIN,379.2,32.8,74,6,FAIR,FULL_ESPN_CLAY
+40,4,10,Hunting both sides,Ladd McConkey,WR,LAC,144.1,38.2,47,23,FAIR,FULL_ESPN_CLAY
+41,5,1,Hunting both sides,Trevor Lawrence,QB,JAC,346.4,0.0,82,8,FAIR,FULL_ESPN_CLAY
+42,5,2,Team Minion,Cam Skattebo,RB,NYG,184.3,48.4,40,20,FAIR,FULL_ESPN_CLAY
+43,5,3,London Breeces Falling Down,Emeka Egbuka,WR,TB,160.2,54.3,33,15,FAIR,FULL_ESPN_CLAY
+44,5,4,CzechMate,Quinshon Judkins,RB,CLE,199.1,63.2,39,19,FAIR,FULL_ESPN_CLAY
+45,5,5,Repeaters,Tetairoa McMillan,WR,CAR,156.5,50.6,34,16,FAIR,FULL_ESPN_CLAY
+46,5,6,Burghsfinest 412,Bucky Irving,RB,TB,172.2,36.3,41,21,FAIR,FULL_ESPN_CLAY
+47,5,7,Champa Bay,D'Andre Swift,RB,CHI,182.8,46.9,59,22,FAIR,FULL_ESPN_CLAY
+48,5,8,Bahama Knight,Garrett Wilson,WR,NYJ,152.5,46.6,42,18,FAIR,FULL_ESPN_CLAY
+49,5,9,Cheaters always win,Rome Odunze,WR,CHI,154.7,48.8,44,20,FAIR,FULL_ESPN_CLAY
+50,5,10,Joseph's Scary Team,Terry McLaurin,WR,WAS,144.9,39.0,45,21,FAIR,FULL_ESPN_CLAY
+51,6,1,Joseph's Scary Team,Caleb Williams,QB,CHI,344,-2.4,87,13,FAIR,FULL_ESPN_CLAY
+52,6,2,Cheaters always win,DJ Moore,WR,BUF,143.2,37.3,52,26,FAIR,FULL_ESPN_CLAY
+53,6,3,Bahama Knight,Tee Higgins,WR,CIN,146.8,40.9,46,22,FAIR,FULL_ESPN_CLAY
+54,6,4,Champa Bay,Jameson Williams,WR,DET,147.6,41.7,48,24,FAIR,FULL_ESPN_CLAY
+55,6,5,Burghsfinest 412,Drake Maye,QB,NE,376.7,30.3,57,4,FAIR,FULL_ESPN_CLAY
+56,6,6,Repeaters,Jayden Daniels,QB,WAS,369.3,22.9,55,2,FAIR,FULL_ESPN_CLAY
+57,6,7,CzechMate,Jaylen Waddle,WR,DEN,139.1,33.2,51,25,FAIR,FULL_ESPN_CLAY
+58,6,8,London Breeces Falling Down,Colston Loveland,TE,CHI,129.1,23.2,49,3,FAIR,FULL_ESPN_CLAY
+59,6,9,Team Minion,David Montgomery,RB,HOU,164,28.1,61,24,FAIR,FULL_ESPN_CLAY
+60,6,10,Hunting both sides,Brian Thomas Jr.,WR,JAC,120.7,14.8,78,37,FAIR,FULL_ESPN_CLAY
+61,7,1,Hunting both sides,Parker Washington,WR,JAC,121.2,15.3,70,34,FAIR,FULL_ESPN_CLAY
+62,7,2,Team Minion,Matthew Stafford,QB,LAR,383.5,37.1,86,12,UNDER,FULL_ESPN_CLAY
+63,7,3,London Breeces Falling Down,Luther Burden III,WR,CHI,131.3,25.4,53,27,FAIR,FULL_ESPN_CLAY
+64,7,4,CzechMate,Jadarian Price,RB,SEA,169,33.1,62,25,FAIR,FULL_ESPN_CLAY
+65,7,5,Repeaters,Bhayshul Tuten,RB,JAC,192.2,56.3,60,23,FAIR,FULL_ESPN_CLAY
+66,7,6,Burghsfinest 412,Rico Dowdle,RB,PIT,159.1,23.2,64,27,FAIR,FULL_ESPN_CLAY
+67,7,7,Champa Bay,Courtland Sutton,WR,DEN,137.8,31.9,54,28,FAIR,FULL_ESPN_CLAY
+68,7,8,Bahama Knight,Jalen Hurts,QB,PHI,373.7,27.3,58,5,FAIR,FULL_ESPN_CLAY
+69,7,9,Cheaters always win,Ray Davis,RB,BUF,105.8,-30.1,167,55,UNDER,TAIL_ESTIMATE
+70,7,10,Joseph's Scary Team,Rhamondre Stevenson,RB,NE,162.3,26.4,63,26,FAIR,FULL_ESPN_CLAY
+71,8,1,Joseph's Scary Team,DK Metcalf,WR,PIT,133.3,27.4,66,30,FAIR,FULL_ESPN_CLAY
+72,8,2,Cheaters always win,Jaylen Warren,RB,PIT,142.2,6.3,96,29,FAIR,FULL_ESPN_CLAY
+73,8,3,Bahama Knight,Carnell Tate,WR,TEN,129.5,23.6,65,29,FAIR,FULL_ESPN_CLAY
+74,8,4,Champa Bay,Jaxson Dart,QB,NYG,344.4,-2.0,75,7,FAIR,FULL_ESPN_CLAY
+75,8,5,Burghsfinest 412,Alec Pierce,WR,IND,127.6,21.7,69,33,FAIR,FULL_ESPN_CLAY
+76,8,6,Repeaters,Marvin Harrison Jr.,WR,ARI,127.8,21.9,67,31,FAIR,FULL_ESPN_CLAY
+77,8,7,CzechMate,Christian Watson,WR,GB,132.6,26.7,68,32,FAIR,FULL_ESPN_CLAY
+78,8,8,London Breeces Falling Down,Dak Prescott,QB,DAL,360.9,14.5,83,9,FAIR,FULL_ESPN_CLAY
+79,8,9,Team Minion,Malik Washington,WR,MIA,97.3,-8.6,211,81,UNDER,TAIL_ESTIMATE
+80,8,10,Hunting both sides,Cam Little,K,JAC,,,4,4,,MARKET_ONLY
+81,9,1,Hunting both sides,Justin Herbert,QB,LAC,335.6,-10.8,93,14,FAIR,FULL_ESPN_CLAY
+82,9,2,Team Minion,Makai Lemon,WR,PHI,104.7,-1.2,126,51,FAIR,FULL_ESPN_CLAY
+83,9,3,London Breeces Falling Down,Kyle Pitts Sr.,TE,ATL,106.7,0.8,71,5,FAIR,FULL_ESPN_CLAY
+84,9,4,CzechMate,Jordan Addison,WR,MIN,110.2,4.3,80,39,FAIR,FULL_ESPN_CLAY
+85,9,5,Repeaters,Harold Fannin Jr.,TE,CLE,105.4,-0.5,72,6,FAIR,FULL_ESPN_CLAY
+86,9,6,Burghsfinest 412,Michael Pittman Jr.,WR,PIT,111,5.1,77,36,FAIR,FULL_ESPN_CLAY
+87,9,7,Champa Bay,Sam LaPorta,TE,DET,111.4,5.5,73,7,FAIR,FULL_ESPN_CLAY
+88,9,8,Bahama Knight,Mike Evans,WR,SF,126.7,20.8,76,35,FAIR,FULL_ESPN_CLAY
+89,9,9,Cheaters always win,Matthew Golden,WR,GB,121.3,15.4,79,38,FAIR,FULL_ESPN_CLAY
+90,9,10,Joseph's Scary Team,Brock Purdy,QB,SF,362.1,15.7,85,11,FAIR,FULL_ESPN_CLAY
+91,10,1,Joseph's Scary Team,George Kittle,TE,SF,118.1,12.2,101,8,FAIR,FULL_ESPN_CLAY
+92,10,2,Cheaters always win,Xavier Worthy,WR,KC,120.1,14.2,91,44,FAIR,FULL_ESPN_CLAY
+93,10,3,Bahama Knight,Bo Nix,QB,DEN,368.8,22.4,84,10,FAIR,FULL_ESPN_CLAY
+94,10,4,Champa Bay,De'Zhaun Stribling,WR,SF,100.2,-5.7,81,40,OVER,FULL_ESPN_CLAY
+95,10,5,Burghsfinest 412,Quentin Johnston,WR,LAC,114.1,8.2,90,43,FAIR,FULL_ESPN_CLAY
+96,10,6,Repeaters,Jonathon Brooks,RB,CAR,136.8,0.9,95,28,FAIR,FULL_ESPN_CLAY
+97,10,7,CzechMate,Mark Andrews,TE,BAL,113.2,7.3,109,12,FAIR,FULL_ESPN_CLAY
+98,10,8,London Breeces Falling Down,Michael Wilson,WR,ARI,105.9,0.0,89,42,FAIR,FULL_ESPN_CLAY
+99,10,9,Team Minion,Broncos D/ST,DST,DEN,310.4,24.2,2,2,FAIR,DST_CUSTOM_MODEL
+100,10,10,Hunting both sides,Ravens D/ST,DST,BAL,280.1,-6.1,11,11,FAIR,DST_CUSTOM_MODEL
+101,11,1,Hunting both sides,Khalil Shakir,WR,BUF,106.9,1.0,113,47,FAIR,FULL_ESPN_CLAY
+102,11,2,Team Minion,Brandon Aubrey,K,DAL,,,1,1,,MARKET_ONLY
+103,11,3,London Breeces Falling Down,Jakobi Meyers,WR,JAC,111.6,5.7,88,41,FAIR,FULL_ESPN_CLAY
+104,11,4,CzechMate,Texans D/ST,DST,HOU,313,26.8,1,1,FAIR,DST_CUSTOM_MODEL
+105,11,5,Repeaters,Travis Hunter,WR,JAC,69.4,-36.5,147,62,OVER,FULL_ESPN_CLAY
+106,11,6,Burghsfinest 412,Tony Pollard,RB,TEN,155.1,19.2,97,30,FAIR,FULL_ESPN_CLAY
+107,11,7,Champa Bay,Patrick Mahomes,QB,KC,356.3,9.9,94,15,FAIR,FULL_ESPN_CLAY
+108,11,8,Bahama Knight,TreVeyon Henderson,RB,NE,159.5,23.6,98,31,FAIR,FULL_ESPN_CLAY
+109,11,9,Cheaters always win,Jared Goff,QB,DET,341.9,-4.5,135,18,FAIR,FULL_ESPN_CLAY
+110,11,10,Joseph's Scary Team,Rams D/ST,DST,LAR,284.1,-2.1,3,3,OVER,DST_CUSTOM_MODEL
+111,12,1,Joseph's Scary Team,Jason Myers,K,SEA,,,5,5,,MARKET_ONLY
+112,12,2,Cheaters always win,Dylan Sampson,RB,CLE,66.1,-69.8,168,56,FAIR,TAIL_ESTIMATE
+113,12,3,Bahama Knight,J.K. Dobbins,RB,DEN,156.2,20.3,99,32,FAIR,FULL_ESPN_CLAY
+114,12,4,Champa Bay,Josh Jacobs,RB,GB,226.8,90.9,30,15,FAIR,FULL_ESPN_CLAY
+115,12,5,Burghsfinest 412,Seahawks D/ST,DST,SEA,309.2,23.0,4,4,FAIR,DST_CUSTOM_MODEL
+116,12,6,Repeaters,Kenny Gainwell,RB,TB,126.7,-9.2,107,36,FAIR,FULL_ESPN_CLAY
+117,12,7,CzechMate,Jordan Mason,RB,MIN,135.9,0.0,108,37,FAIR,FULL_ESPN_CLAY
+118,12,8,London Breeces Falling Down,Tucker Kraft,TE,GB,109.4,3.5,102,9,FAIR,FULL_ESPN_CLAY
+119,12,9,Team Minion,Blake Corum,RB,LAR,143.6,7.7,115,38,FAIR,FULL_ESPN_CLAY
+120,12,10,Hunting both sides,Chris Godwin Jr.,WR,TB,98.4,-7.5,127,52,FAIR,FULL_ESPN_CLAY
+121,13,1,Hunting both sides,Chuba Hubbard,RB,CAR,131.7,-4.2,105,34,FAIR,FULL_ESPN_CLAY
+122,13,2,Team Minion,Travis Kelce,TE,KC,106.6,0.7,104,11,FAIR,FULL_ESPN_CLAY
+123,13,3,London Breeces Falling Down,Dallas Goedert,TE,PHI,108.5,2.6,103,10,FAIR,FULL_ESPN_CLAY
+124,13,4,CzechMate,Ka'imi Fairbairn,K,HOU,,,2,2,,MARKET_ONLY
+125,13,5,Repeaters,Kyle Monangai,RB,CHI,147.4,11.5,106,35,FAIR,FULL_ESPN_CLAY
+126,13,6,Burghsfinest 412,Baker Mayfield,QB,TB,321.9,-24.5,149,20,FAIR,FULL_ESPN_CLAY
+127,13,7,Champa Bay,MarShawn Lloyd,RB,GB,70.4,-65.5,142,48,FAIR,FULL_ESPN_CLAY
+128,13,8,Bahama Knight,Jacory Croskey-Merritt,RB,WAS,144.6,8.7,100,33,FAIR,FULL_ESPN_CLAY
+129,13,9,Cheaters always win,Tyler Loop,K,BAL,,,7,7,,MARKET_ONLY
+130,13,10,Joseph's Scary Team,Josh Downs,WR,IND,91.5,-14.4,125,50,FAIR,FULL_ESPN_CLAY
+131,14,1,Joseph's Scary Team,Chiefs D/ST,DST,KC,284.8,-1.4,12,12,FAIR,DST_CUSTOM_MODEL
+132,14,2,Cheaters always win,Woody Marks,RB,HOU,102.6,-33.3,122,41,FAIR,FULL_ESPN_CLAY
+133,14,3,Bahama Knight,Steelers D/ST,DST,PIT,279.6,-6.6,7,7,OVER,DST_CUSTOM_MODEL
+134,14,4,Champa Bay,Eagles D/ST,DST,PHI,279.2,-7.0,5,5,OVER,DST_CUSTOM_MODEL
+135,14,5,Burghsfinest 412,Cameron Dicker,K,LAC,,,3,3,,MARKET_ONLY
+136,14,6,Repeaters,Browns D/ST,DST,CLE,296.6,10.4,16,16,UNDER,DST_CUSTOM_MODEL
+137,14,7,CzechMate,Aaron Jones Sr.,RB,MIN,130.3,-5.6,121,40,FAIR,FULL_ESPN_CLAY
+138,14,8,London Breeces Falling Down,Patriots D/ST,DST,NE,292.4,6.2,6,6,FAIR,DST_CUSTOM_MODEL
+139,14,9,Team Minion,Jayden Reed,WR,GB,105.3,-0.6,92,45,FAIR,FULL_ESPN_CLAY
+140,14,10,Hunting both sides,Harrison Butker,K,KC,,,15,15,,MARKET_ONLY
+141,15,1,Hunting both sides,Jaguars D/ST,DST,JAC,305.3,19.1,9,9,FAIR,DST_CUSTOM_MODEL
+142,15,2,Team Minion,RJ Harvey,RB,DEN,113.9,-22.0,137,43,FAIR,FULL_ESPN_CLAY
+143,15,3,London Breeces Falling Down,Harrison Mevis,K,LAR,,,11,11,,MARKET_ONLY
+144,15,4,CzechMate,Jake Ferguson,TE,DAL,95.8,-10.1,111,14,FAIR,FULL_ESPN_CLAY
+145,15,5,Repeaters,Eddy Pineiro,K,SF,,,6,6,,MARKET_ONLY
+146,15,6,Burghsfinest 412,Hunter Henry,TE,NE,94.9,-11.0,117,16,FAIR,FULL_ESPN_CLAY
+147,15,7,Champa Bay,Jake Bates,K,DET,,,12,12,,MARKET_ONLY
+148,15,8,Bahama Knight,Cairo Santos,K,CHI,,,8,8,,MARKET_ONLY
+149,15,9,Cheaters always win,Chargers D/ST,DST,LAC,290.6,4.4,10,10,FAIR,DST_CUSTOM_MODEL
+150,15,10,Joseph's Scary Team,Dalton Kincaid,TE,BUF,95.9,-10.0,110,13,FAIR,FULL_ESPN_CLAY
