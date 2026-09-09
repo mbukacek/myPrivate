@@ -1,0 +1,93 @@
+"""Entry point — level 1 (hard stats): pull nflverse player stats, schedule and derived team
+stats into 1_stats_nflverse_global_y_<season>.xlsx.
+
+One workbook per NFL season (1_stats_nflverse_global_y_2024.xlsx, _2025, _2026, ...), created on
+first use.
+The player_id crosswalk always uses the CURRENT fantasy league season (support_schema.get_league_config)
+regardless of which historical --season is being loaded — a player's ESPN id doesn't change
+depending on which year of stats we're pulling.
+
+team_stats has no separate external source — it's derived (support_transform.compute_team_stats)
+from the same player_stats_weekly this run just fetched plus the season's schedule, so it stays
+in sync automatically rather than needing its own fetch/refresh cycle.
+
+Vrstva 1 (static/historical data): a re-run overwrites each tab wholesale (replace_snapshot), it
+does not append+dedup — a completed season's numbers don't change, but if nflverse ever issues a
+retroactive correction, this is what actually picks it up (append+dedup would silently keep the
+stale value forever, since the primary key would already exist).
+
+Usage:
+    python run_fetch_hard_stats.py --season 2024
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from support_ids import build_player_index
+from support_schema import get_league_config
+from support_sources import (
+    fetch_espn_player_pool, fetch_nflverse_player_stats, fetch_nflverse_schedules,
+    get_espn_credentials, pulled_at_timestamp,
+)
+from support_transform import (
+    compute_team_stats, transform_nflverse_to_player_stats_weekly, transform_schedules_to_game_results,
+)
+from support_validate import has_blocking_errors, validate_dataframe
+from support_workbook_io import create_workbook, replace_snapshot
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+WORKBOOK = 'stats_nflverse_year'
+FILE_PREFIX = '1_stats_nflverse_global_y'
+STATS_SOURCE_NAME = 'nflverse player_stats.csv'
+SCHEDULE_SOURCE_NAME = 'nflverse schedules/games.csv'
+TEAM_STATS_SOURCE_NAME = 'derived from player_stats_weekly + game_results'
+
+
+def _write_tab(path: Path, tab: str, normalized) -> None:
+    findings = validate_dataframe(normalized, WORKBOOK, tab)
+    for finding in findings:
+        print(f"[{finding['severity']}] {finding['check']}: {finding['detail']}")
+    if has_blocking_errors(findings):
+        print(f'blocking errors found for {tab} — aborting that write')
+        return
+    written = replace_snapshot(path, WORKBOOK, tab, normalized)
+    print(f'wrote {written} row(s) to {path.name}/{tab}')
+
+
+def run(season: int) -> None:
+    league_config = get_league_config()
+    swid, espn_s2 = get_espn_credentials()
+    if not swid or not espn_s2:
+        print('ESPN_SWID / ESPN_S2 not set (env or season_tools/.env) — aborting.')
+        return
+
+    pulled_at = pulled_at_timestamp()
+    player_index = build_player_index(fetch_espn_player_pool(league_config['league_id'], league_config['season'], swid, espn_s2))
+    raw_stats = fetch_nflverse_player_stats(season)
+    if len(raw_stats) == 0:
+        print(f'no nflverse rows for season {season} — nothing to load')
+        return
+
+    player_stats_weekly = transform_nflverse_to_player_stats_weekly(raw_stats, player_index, STATS_SOURCE_NAME, pulled_at)
+    raw_schedules = fetch_nflverse_schedules(season)
+    game_results = transform_schedules_to_game_results(raw_schedules, SCHEDULE_SOURCE_NAME, pulled_at)
+    team_stats = compute_team_stats(player_stats_weekly, game_results, TEAM_STATS_SOURCE_NAME, pulled_at)
+
+    path = BASE_DIR / f'{FILE_PREFIX}_{season}.xlsx'
+    if not path.exists():
+        create_workbook(path, WORKBOOK)
+    _write_tab(path, 'player_stats_weekly', player_stats_weekly)
+    _write_tab(path, 'game_results', game_results)
+    _write_tab(path, 'team_stats', team_stats)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description='Fetch nflverse weekly player stats for one season.')
+    parser.add_argument('--season', type=int, required=True)
+    args = parser.parse_args()
+    run(args.season)
+
+
+if __name__ == '__main__':
+    main()

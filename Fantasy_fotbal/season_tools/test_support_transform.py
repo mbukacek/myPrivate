@@ -1,0 +1,353 @@
+"""Tests for support_transform.py — one raw sample per source, checked against the expected
+normalized row. No network: all fixtures are small in-memory DataFrames/dicts.
+"""
+import unittest
+
+import pandas as pd
+
+from support_ids import build_player_index
+from support_schema import get_workbook_schema
+from support_transform import (
+    transform_engine_payload_to_projections_long,
+    transform_espn_injuries_to_injury_log,
+    transform_espn_projections_to_official_model,
+    transform_espn_scoring_settings_to_rules,
+    transform_espn_scoring_settings_to_rules_log,
+    transform_nflverse_kicking_to_hard_stats,
+    transform_nflverse_to_player_stats_weekly,
+    transform_projections_to_external_general,
+    transform_week_box_score_to_proj,
+    transform_week_box_score_to_proj_log,
+    transform_week_score_to_current,
+    transform_week_score_to_log,
+)
+
+
+def _player_index_fixture() -> pd.DataFrame:
+    raw = pd.DataFrame([
+        {'espn_id': '111', 'full_name': 'Josh Allen', 'team': 'BUF', 'position': 'QB'},
+        {'espn_id': '222', 'full_name': 'Jahmyr Gibbs', 'team': 'DET', 'position': 'RB'},
+    ])
+    return build_player_index(raw)
+
+
+class TransformNflverseTests(unittest.TestCase):
+    def test_output_matches_schema_columns(self):
+        raw_stats = pd.DataFrame([{
+            'player_display_name': 'Josh Allen', 'position': 'QB', 'recent_team': 'BUF',
+            'season': 2024, 'week': 1,
+            'attempts': 30, 'completions': 20, 'passing_yards': 250, 'passing_tds': 2,
+            'interceptions': 1, 'sacks': 3, 'sack_fumbles_lost': 0,
+            'carries': 5, 'rushing_yards': 40, 'rushing_tds': 1, 'rushing_fumbles_lost': 1,
+            'targets': 0, 'receptions': 0, 'receiving_yards': 0, 'receiving_tds': 0, 'receiving_fumbles_lost': 0,
+        }])
+
+        result = transform_nflverse_to_player_stats_weekly(raw_stats, _player_index_fixture(), 'nflverse test', '2026-09-07T00:00:00Z')
+
+        expected_columns = get_workbook_schema('stats_nflverse_year')['player_stats_weekly']['columns']
+        self.assertListEqual(list(result.columns), expected_columns)
+        self.assertEqual(len(result), 1)
+        row = result.iloc[0]
+        self.assertEqual(row['player_id'], '111')
+        self.assertEqual(row['pass_yd'], 250)
+        self.assertEqual(row['fumbles_lost'], 1.0)  # 0 sack + 1 rushing + 0 receiving
+        self.assertEqual(row['source'], 'nflverse test')
+
+
+class TransformEspnInjuriesTests(unittest.TestCase):
+    def test_log_id_increments_from_start_and_status_is_uppercased(self):
+        raw_injuries = pd.DataFrame([
+            {'espn_athlete_id': '1', 'player_name': 'Josh Allen', 'team': 'BUF',
+             'status': 'Questionable', 'injury_type': 'Shoulder', 'report_date': '2026-09-06', 'note': 'test note'},
+            {'espn_athlete_id': '2', 'player_name': 'Jahmyr Gibbs', 'team': 'DET',
+             'status': 'Active', 'injury_type': None, 'report_date': '2026-09-06', 'note': None},
+        ])
+
+        result = transform_espn_injuries_to_injury_log(raw_injuries, _player_index_fixture(), start_log_id=5, source_name='ESPN test')
+
+        expected_columns = get_workbook_schema('3_news_espn_global_y')['injury_log']['columns']
+        self.assertListEqual(list(result.columns), expected_columns)
+        self.assertListEqual(list(result['log_id']), [5, 6])
+        self.assertEqual(result.iloc[0]['status'], 'QUESTIONABLE')
+        # The feed's own extracted espn_athlete_id ('1') is used directly, not the Sleeper
+        # crosswalk's id ('111') — see the function docstring for why.
+        self.assertEqual(result.iloc[0]['player_id'], '1')
+
+    def test_falls_back_to_sleeper_resolver_when_direct_id_is_missing(self):
+        raw_injuries = pd.DataFrame([{
+            'espn_athlete_id': None, 'player_name': 'Josh Allen', 'team': 'BUF',
+            'status': 'Out', 'injury_type': 'Ankle', 'report_date': '2026-09-06', 'note': None,
+        }])
+
+        result = transform_espn_injuries_to_injury_log(raw_injuries, _player_index_fixture(), start_log_id=1, source_name='ESPN test')
+
+        self.assertEqual(result.iloc[0]['player_id'], '111')  # from the Sleeper-based fixture index
+
+
+class TransformEnginePayloadTests(unittest.TestCase):
+    def test_qb_projection_maps_into_projections_long(self):
+        payload = {
+            'as_of': '2026-08-30',
+            'qb_projections': [{
+                'player': 'Josh Allen', 'team': 'BUF', 'games': 17,
+                'pass_att': 509, 'comp': 340, 'pass_yd': 3946, 'pass_td': 26, 'int': 12, 'sacks': 36,
+                'rush_att': 116, 'rush_yd': 580, 'rush_td': 12,
+                'espn_proj_ffpt': 369, 'projection_quality': 'FULL_ESPN_CLAY',
+            }],
+            'rb_projections': [], 'wr_projections': [], 'te_projections': [],
+        }
+
+        result = transform_engine_payload_to_projections_long(payload, _player_index_fixture(), 'engine test', '2026-09-07T00:00:00Z')
+
+        expected_columns = get_workbook_schema('2_proj_all_global_y')['projections_long']['columns']
+        self.assertListEqual(list(result.columns), expected_columns)
+        self.assertEqual(len(result), 1)
+        row = result.iloc[0]
+        self.assertEqual(row['player_id'], '111')
+        self.assertEqual(row['season'], '2026')
+        # engine field name -> our canonical name mapping (comp -> pass_cmp, int -> interceptions)
+        self.assertEqual(row['proj_pass_yd'], 3946)
+        self.assertEqual(row['proj_pass_cmp'], 340)
+        self.assertEqual(row['proj_interceptions'], 12)
+        self.assertEqual(row['proj_rush_yd'], 580)
+        # not present at this level of the source JSON (lives in league_specific priors instead)
+        self.assertIsNone(row['proj_fumbles_lost'])
+        self.assertIsNone(row['proj_return_yd'])
+        self.assertEqual(row['proj_fantasy_pts_published'], 369)
+        self.assertEqual(row['quality'], 'FULL_ESPN_CLAY')
+        self.assertEqual(row['source_data_as_of'], '2026-08-30')
+
+
+class TransformNflverseKickingTests(unittest.TestCase):
+    def test_bands_collapse_to_the_three_this_leagues_scoring_actually_uses(self):
+        raw_kicking = pd.DataFrame([{
+            'player_id': '00-1234567', 'player_display_name': 'Josh Allen', 'team': 'BUF', 'season': 2024,
+            'games': 8,
+            'fg_att': 12, 'fg_made': 10,
+            'fg_made_0_19': 2, 'fg_made_20_29': 3, 'fg_made_30_39': 3, 'fg_made_40_49': 2, 'fg_made_50_59': 0, 'fg_made_60_': 0,
+            'fg_missed_0_19': 0, 'fg_missed_20_29': 0, 'fg_missed_30_39': 1, 'fg_missed_40_49': 1, 'fg_missed_50_59': 0, 'fg_missed_60_': 0,
+            'pat_att': 20, 'pat_made': 19, 'pat_missed': 1,
+        }])
+
+        result = transform_nflverse_kicking_to_hard_stats(raw_kicking, _player_index_fixture(), 'nflverse kicking test', '2026-09-08T00:00:00Z')
+
+        expected_columns = get_workbook_schema('stats_nflverse_year')['kicker_stats_season']['columns']
+        self.assertListEqual(list(result.columns), expected_columns)
+        row = result.iloc[0]
+        self.assertEqual(row['fg_made_0_39'], 2 + 3 + 3)  # 0-19 + 20-29 + 30-39
+        self.assertEqual(row['fg_made_40_49'], 2)
+        self.assertEqual(row['fg_made_50_plus'], 0)  # 50-59 + 60+
+        self.assertEqual(row['fg_missed_0_39'], 1)
+        self.assertEqual(row['player_id'], '111')  # resolved via the crosswalk fixture (Josh Allen -> 111)
+
+
+class TransformEspnProjectionsTests(unittest.TestCase):
+    def test_yardage_fields_are_scaled_to_a_season_but_counts_are_not(self):
+        # Real values pulled live 2026-09-08 for Josh Allen: passingYards=232.19 is a per-game
+        # rate (*17 games = 3947, matching the known season total) while passingAttempts=508.29
+        # is already a season total — see fetch_espn_player_projections' docstring.
+        raw = pd.DataFrame([{
+            'espn_id': '3918298', 'full_name': 'Josh Allen', 'team': 'BUF', 'position': 'QB',
+            'projected_total_points': 434.59,
+            'passingAttempts': 508.29, 'passingCompletions': 340.0, 'passingYards': 232.19,
+            'passingTouchdowns': 26.32, 'passingInterceptions': 11.61, 'passingTimesSacked': 36.22,
+            'rushingAttempts': 116.42, 'rushingYards': 34.14, 'rushingTouchdowns': 12.47,
+        }])
+
+        result = transform_espn_projections_to_official_model(raw, 'ESPN live test', '2026-09-08T06:00:00Z', games_target=17)
+
+        expected_columns = get_workbook_schema('2_proj_all_global_y')['projections_current']['columns']
+        self.assertListEqual(list(result.columns), expected_columns)
+        row = result.iloc[0]
+        self.assertEqual(row['player_id'], '3918298')
+        self.assertAlmostEqual(row['proj_pass_yd'], 232.19 * 17, places=1)
+        self.assertAlmostEqual(row['proj_pass_att'], 508.29)  # NOT scaled — already a season total
+        self.assertAlmostEqual(row['proj_pass_td'], 26.32)
+        self.assertEqual(row['proj_fantasy_pts_published'], 434.59)
+        self.assertEqual(row['quality'], 'ESPN_LIVE_API')
+        self.assertEqual(row['source_data_as_of'], '2026-09-08')
+
+    def test_combines_kickoff_and_punt_returns_into_one_metric(self):
+        # Regression (found 2026-09-09): KaVontae Turpin, an individual return specialist, was
+        # invisible to the engine entirely — his own per-player breakdown carries kickoff/punt
+        # return yards and TDs that were never being read at all. Real values pulled live
+        # 2026-09-09.
+        raw = pd.DataFrame([{
+            'espn_id': '3676833', 'full_name': 'KaVontae Turpin', 'team': 'DAL', 'position': 'WR',
+            'projected_total_points': 253.43,
+            'kickoffReturnYards': 1807.69472, 'puntReturnYards': 238.0417462,
+            'kickoffReturnTouchdowns': 0.246341219, 'puntReturnTouchdowns': 0.292742306,
+        }])
+        result = transform_espn_projections_to_official_model(raw, 'ESPN live test', '2026-09-09T06:00:00Z', games_target=17)
+        row = result.iloc[0]
+        # NOT scaled by games_target — already season totals, unlike passingYards/rushingYards/
+        # receivingYards (a *17 read of 1807.7 would be an absurd 30,731-yard season).
+        self.assertAlmostEqual(row['proj_return_yd'], 1807.69472 + 238.0417462)
+        self.assertAlmostEqual(row['proj_return_td'], 0.246341219 + 0.292742306)
+
+    def test_missing_return_fields_contribute_zero_not_none(self):
+        raw = pd.DataFrame([{'espn_id': '1', 'full_name': 'Non Returner', 'team': 'BUF', 'position': 'WR', 'projected_total_points': 100.0}])
+        result = transform_espn_projections_to_official_model(raw, 'ESPN live test', '2026-09-09T06:00:00Z')
+        self.assertEqual(result.iloc[0]['proj_return_yd'], 0)
+        self.assertEqual(result.iloc[0]['proj_return_td'], 0)
+
+    def test_dst_rows_only_carry_the_point_total_not_offense_metrics(self):
+        raw = pd.DataFrame([{
+            'espn_id': '-16034', 'full_name': 'Texans D/ST', 'team': 'HOU', 'position': 'D/ST',
+            'projected_total_points': 314.4, 'defensiveSacks': 43.4,  # present in the raw pull, not an offense metric
+        }])
+
+        result = transform_espn_projections_to_official_model(raw, 'ESPN live test', '2026-09-08T06:00:00Z')
+
+        row = result.iloc[0]
+        self.assertEqual(row['proj_fantasy_pts_published'], 314.4)
+        self.assertIsNone(row['proj_pass_yd'])
+        self.assertEqual(row['quality'], 'DST_ESPN_LIVE')
+
+
+class TransformEspnScoringSettingsTests(unittest.TestCase):
+    def test_maps_each_category_to_a_rule_row(self):
+        raw_settings = pd.DataFrame([
+            {'abbr': 'FG0', 'label': 'FG Made (0-39 yards)', 'id': 80, 'points': 2.0},
+            {'abbr': 'PAT', 'label': 'Each PAT Made', 'id': 86, 'points': 1.0},
+        ])
+
+        result = transform_espn_scoring_settings_to_rules(raw_settings, 'ESPN live test', '2026-09-08T00:00:00Z')
+
+        self.assertEqual(len(result), 2)
+        self.assertIn('FG0', result.iloc[0]['rule_name'])
+        self.assertEqual(result.iloc[0]['value'], 2.0)
+        self.assertIn('2026-09-08T00:00:00Z', result.iloc[0]['note'])
+
+    def test_log_shape_has_explicit_pulled_at_and_incrementing_log_id(self):
+        raw_settings = pd.DataFrame([
+            {'abbr': 'FG0', 'label': 'FG Made (0-39 yards)', 'id': 80, 'points': 2.0},
+            {'abbr': 'PAT', 'label': 'Each PAT Made', 'id': 86, 'points': 1.0},
+        ])
+
+        result = transform_espn_scoring_settings_to_rules_log(raw_settings, start_log_id=5, pulled_at='2026-09-08T00:00:00Z', source_name='ESPN live test')
+
+        self.assertListEqual(list(result['log_id']), [5, 6])
+        self.assertEqual(result.iloc[0]['pulled_at'], '2026-09-08T00:00:00Z')
+        self.assertEqual(result.iloc[1]['value'], 1.0)
+
+
+class TransformWeekScoreTests(unittest.TestCase):
+    def _raw_fixture(self) -> pd.DataFrame:
+        return pd.DataFrame([{
+            'team': 'CzechMate', 'player_id': '4426515', 'player_name': 'Puka Nacua',
+            'pos': 'WR', 'nfl_team': 'LAR', 'slot': 'WR', 'week_score_pts': 9.71,
+        }])
+
+    def test_current_shape_carries_the_week_and_this_leagues_score(self):
+        result = transform_week_score_to_current(self._raw_fixture(), week=1, source_name='ESPN box score test', pulled_at='2026-09-09T00:00:00Z')
+
+        self.assertEqual(len(result), 1)
+        row = result.iloc[0]
+        self.assertEqual(row['week'], 1)
+        self.assertEqual(row['week_score_pts'], 9.71)
+        self.assertEqual(row['source_data_as_of'], '2026-09-09')
+        self.assertEqual(row['source'], 'ESPN box score test')
+        expected_columns = get_workbook_schema('scoring_external_week')['week_score_current']['columns']
+        self.assertEqual(list(result.columns), expected_columns)
+
+    def test_log_shape_has_explicit_log_id_and_matches_schema(self):
+        result = transform_week_score_to_log(self._raw_fixture(), week=1, start_log_id=7, source_name='ESPN box score test', pulled_at='2026-09-09T00:00:00Z')
+
+        self.assertEqual(list(result['log_id']), [7])
+        self.assertEqual(result.iloc[0]['week_score_pts'], 9.71)
+        expected_columns = get_workbook_schema('scoring_external_week')['week_score_log']['columns']
+        self.assertEqual(list(result.columns), expected_columns)
+
+
+class TransformProjectionsToExternalGeneralTests(unittest.TestCase):
+    def test_extracts_just_the_published_total_per_source(self):
+        projections_current = pd.DataFrame([
+            {'player_id': '1', 'player_name': 'Josh Allen', 'pos': 'QB', 'team': 'BUF', 'source': 'espn_live',
+             'season': '2026', 'proj_fantasy_pts_published': 434.6, 'source_data_as_of': '2026-09-08', 'pulled_at': '2026-09-08T00:00:00Z'},
+        ])
+        result = transform_projections_to_external_general(projections_current)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]['external_general_pts'], 434.6)
+        self.assertNotIn('proj_fantasy_pts_published', result.columns)
+
+    def test_rows_with_no_published_total_are_dropped(self):
+        projections_current = pd.DataFrame([
+            {'player_id': '1', 'player_name': 'Nobody', 'pos': 'WR', 'team': 'FA', 'source': 'manual',
+             'season': '2026', 'proj_fantasy_pts_published': None, 'source_data_as_of': '2026-09-08', 'pulled_at': '2026-09-08T00:00:00Z'},
+        ])
+        result = transform_projections_to_external_general(projections_current)
+        self.assertEqual(len(result), 0)
+
+    def test_empty_input_returns_empty(self):
+        result = transform_projections_to_external_general(pd.DataFrame())
+        self.assertEqual(len(result), 0)
+
+
+class TransformWeekBoxScoreToProjTests(unittest.TestCase):
+    def test_maps_the_flattened_breakdown_with_no_scaling(self):
+        # DeVonta Smith, week 1 (real pull 2026-09-09) — no *17 here, unlike the season version.
+        raw = pd.DataFrame([{
+            'player_id': '4241478', 'player_name': 'DeVonta Smith', 'pos': 'WR', 'nfl_team': 'PHI',
+            'team': 'Team Minion', 'slot': 'WR', 'week_score_pts': 9.71,
+            'receivingYards': 68.26363654, 'receivingTouchdowns': 0.443681387,
+            'receivingReceptions': 5.328142248, 'lostFumbles': 0.033334055,
+        }])
+        result = transform_week_box_score_to_proj(raw, week=1, source_name='box score test', pulled_at='2026-09-09T00:00:00Z')
+
+        self.assertEqual(len(result), 1)
+        row = result.iloc[0]
+        self.assertEqual(row['week'], 1)
+        self.assertAlmostEqual(row['proj_rec_yd'], 68.26363654)
+        self.assertAlmostEqual(row['proj_rec_td'], 0.443681387)
+        self.assertAlmostEqual(row['proj_fumbles_lost'], 0.033334055)
+        self.assertIsNone(row['proj_pass_yd'])  # not a QB, key absent from the breakdown
+        self.assertEqual(row['proj_fantasy_pts_published'], 9.71)
+
+    def test_combines_kickoff_and_punt_returns_into_one_metric(self):
+        raw = pd.DataFrame([{
+            'player_id': '3676833', 'player_name': 'KaVontae Turpin', 'pos': 'WR', 'nfl_team': 'DAL',
+            'team': 'CzechMate', 'slot': 'WR', 'week_score_pts': 20.0,
+            'kickoffReturnYards': 62.0, 'puntReturnYards': 14.0,
+            'kickoffReturnTouchdowns': 0.02, 'puntReturnTouchdowns': 0.03,
+        }])
+        result = transform_week_box_score_to_proj(raw, week=1, source_name='box score test', pulled_at='2026-09-09T00:00:00Z')
+        row = result.iloc[0]
+        self.assertAlmostEqual(row['proj_return_yd'], 76.0)
+        self.assertAlmostEqual(row['proj_return_td'], 0.05)
+
+    def test_empty_breakdown_produces_all_none_metrics_not_an_error(self):
+        # A player with no games this week (e.g. suspended) — box_scores() itself already
+        # returns an empty projected_breakdown for them (see support_sources' own docstring).
+        raw = pd.DataFrame([{
+            'player_id': '4404222', 'player_name': 'Josh Jacobs', 'pos': 'RB', 'nfl_team': 'GB',
+            'team': 'Champa Bay', 'slot': 'BE', 'week_score_pts': 0.0,
+        }])
+        result = transform_week_box_score_to_proj(raw, week=1, source_name='box score test', pulled_at='2026-09-09T00:00:00Z')
+
+        row = result.iloc[0]
+        self.assertIsNone(row['proj_rush_yd'])
+        self.assertEqual(row['proj_fantasy_pts_published'], 0.0)
+
+    def test_column_order_matches_schema(self):
+        raw = pd.DataFrame([{
+            'player_id': '1', 'player_name': 'X', 'pos': 'WR', 'nfl_team': 'BUF',
+            'team': 'CzechMate', 'slot': 'WR', 'week_score_pts': 1.0,
+        }])
+        result = transform_week_box_score_to_proj(raw, week=1, source_name='src', pulled_at='2026-09-09T00:00:00Z')
+        expected_columns = get_workbook_schema('proj_espn_week')['week_proj_current']['columns']
+        self.assertListEqual(list(result.columns), expected_columns)
+
+    def test_log_variant_adds_incrementing_log_id_and_matches_schema(self):
+        raw = pd.DataFrame([
+            {'player_id': '1', 'player_name': 'X', 'pos': 'WR', 'nfl_team': 'BUF', 'team': 'CzechMate', 'slot': 'WR', 'week_score_pts': 1.0},
+            {'player_id': '2', 'player_name': 'Y', 'pos': 'RB', 'nfl_team': 'BUF', 'team': 'CzechMate', 'slot': 'RB', 'week_score_pts': 2.0},
+        ])
+        result = transform_week_box_score_to_proj_log(raw, week=1, start_log_id=5, source_name='src', pulled_at='2026-09-09T00:00:00Z')
+        self.assertListEqual(list(result['log_id']), [5, 6])
+        expected_columns = get_workbook_schema('proj_espn_week')['week_proj_log']['columns']
+        self.assertListEqual(list(result.columns), expected_columns)
+
+
+if __name__ == '__main__':
+    unittest.main()

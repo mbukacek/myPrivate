@@ -1,0 +1,3 @@
+__pycache__/
+season_tools/injury_log_pending_review.csv
+season_tools/.env
