@@ -1,7 +1,7 @@
 # Fantasy Football 2026 — Project Handover
 
 **Liga:** ESPN 725845 · 10 týmů · snake · 15 kol · non-PPR · 6pt passing TD · −1/sack · CzechMate = náš tým (draft slot 4)
-**Stav k tomuto dokumentu:** sezóna běží, week 1. Draft proběhl 6. 9. 2026. Aktivní systém je `season_tools/` (Python ETL) — draft-day Excel toolchain je hotový a zamrzlý.
+**Stav k tomuto dokumentu:** sezóna běží, week 1 odehrán (14. 9. 2026, bez MNF DEN@KC). Draft proběhl 6. 9. 2026. Aktivní systém je `season_tools/` (Python ETL) — draft-day Excel toolchain je hotový a zamrzlý. Od 14. 9. existuje týdenní vrstva realita vs. odhad a týdenní review (§8b); week 1 je zkušební.
 **Účel dokumentu:** nahrazuje `FANTASY_2026_LIVE_DRAFT_v2.1.md`, `FANTASY_2026_SEASON_HANDOVER.md` a `SEASON_TOOLS_HANDOVER.md` jedním průběžně platným vstupním bodem. Ty tři soubory jsou přesunuté do `archive_dev_history/` pro detail na úrovni vzorců/kódu, který sem záměrně nešel celý.
 
 ---
@@ -68,18 +68,19 @@ Konvence názvů (zavedena 2026-09-09): `{level}_{level_word}_{zdroj}_{scope}_{f
 
 | soubor | obsah | zdroj dat |
 |---|---|---|
-| `1_stats_nflverse_global_y_<season>.xlsx` | historické NFL statistiky | nflverse |
+| `1_stats_nflverse_global_y_<season>.xlsx` | NFL statistiky po týdnech (2024, 2025, 2026 průběžně) + `player_usage_weekly` (snapy, target share) | nflverse |
+| `1_stats_espn_global_w_<NN>.xlsx` | **skutečné statistiky týdne pro celý pool hráčů** (`week_stats_current` + `week_stats_log` s opravami statistik; `raw_stats_json` = kompletní řádek podle ESPN statId) | ESPN kona_player_info |
 | `2_proj_all_global_y.xlsx` | roční raw stat predikce (engine_json + espn_live + manual) | ESPN |
-| `2_proj_espn_global_w_<NN>.xlsx` | týdenní raw stat breakdown (input pro naši týdenní CTP) | ESPN box_scores |
+| `2_proj_espn_global_w_<NN>.xlsx` | týdenní raw stat breakdown: `week_proj_*` = hráči v sestavách (input pro týdenní CTP); **`pool_proj_*` = celý pool, `pool_proj_log` = historie odhadů** (řádek při každé změně projekce/zdravotního stavu) | ESPN box_scores + kona_player_info |
 | `3_news_espn_global_y.xlsx` | zranění/transakce/depth charts | ESPN |
 | `4_scoring_calc_league_y.xlsx` | **naše roční CTP** (jediné číslo podle vašich pravidel) | vypočítáno |
-| `4_scoring_calc_league_w_<NN>.xlsx` | **naše týdenní CTP** | vypočítáno |
+| `4_scoring_calc_league_w_<NN>.xlsx` | **naše týdenní CTP** (`week_ctp_current`) + **naše skóre skutečného týdne** (`week_actual_calc`, přesné, sladěné s ESPN) | vypočítáno |
 | `4_scoring_external_general_y.xlsx` | ESPN publikovaný roční total (PPR/non-PPR podle zdroje, ne naše pravidla) | extrakce z (2) |
-| `4_scoring_external_league_w_<NN>.xlsx` | ESPN box-score total, ale POD NAŠIMI pravidly (jediný externí zdroj scored podle nás) | ESPN box_scores |
-| `5_roster_espn_league_y.xlsx` | aktuální rostery/waivery naší ligy | ESPN |
+| `4_scoring_external_league_w_<NN>.xlsx` | ESPN total POD NAŠIMI pravidly: projekce hráčů v sestavách (`week_score_*`) + skutečné body celého poolu (`week_actual_*`) | ESPN box_scores + kona_player_info |
+| `5_roster_espn_league_y.xlsx` | aktuální rostery/waivery naší ligy + `starters_by_week` (sestava + lavička po týdnech) + `matchup_schedule` (celý rozpis a skóre) | ESPN |
 | `5_roster_espn_league_y_<season>.xlsx` | archiv draftu (schéma hotové, zatím neplněno) | — |
 
-**Mimo konvenci (záměrně):** `team_projection_check.xlsx`, `player_scoring_analysis.xlsx`, `waiver_candidates.xlsx` — jednorázové analytické reporty (viz §9), ne datové sklady jedné úrovně. Draft toolchain (`fantasy_2026_v2.1_sources/`, `fantasy_2026_live_draft_v2.2_FINAL.xlsx`) je mimo tuto konvenci úplně (§3).
+**Mimo konvenci (záměrně):** `team_projection_check.xlsx`, `player_scoring_analysis.xlsx`, `waiver_candidates.xlsx`, `week_review_w_<NN>.xlsx` (+ vstup `week_review_notes_w_<NN>.csv`), `free_agent_analysis_w_<NN>.xlsx` (+ `free_agent_notes_w_<NN>.csv`) — analytické reporty (viz §9), ne datové sklady jedné úrovně. Draft toolchain (`fantasy_2026_v2.1_sources/`, `fantasy_2026_live_draft_v2.2_FINAL.xlsx`) je mimo tuto konvenci úplně (§3).
 
 ---
 
@@ -90,7 +91,10 @@ Konvence názvů (zavedena 2026-09-09): `{level}_{level_word}_{zdroj}_{scope}_{f
 | **ESPN Fantasy API** (`espn_api`) | roster, transakce, scoring pravidla, crosswalk, živá per-hráč projekce | ano (`.env`) | primární zdroj pro vše |
 | **ESPN `box_scores(week)`** | jediný zdroj skutečně scored podle NAŠICH pravidel — ale JEN pro rostrované hráče daný týden | ano | `mMatchupScore` view, ověřeno 2026-09-08 |
 | **ESPN `free_agents()`/status filtr** | volní hráči, rozlišitelné FREEAGENT vs WAIVERS (`fetch_espn_players_by_status`) | ano | `free_agents()` obě kategorie tiše slučuje, museli jsme replikovat interní filtr |
-| **nflverse** | historická data hráčů/kopů/schedule | ne | |
+| **ESPN `kona_player_info` pro konkrétní týden** | celý pool (i volní hráči): skutečný stat řádek (statSourceId=0) i projekce (statSourceId=1) podle statId + ESPN total podle NAŠICH pravidel pro obojí; funguje i pro minulé týdny a už i pro příští týden | ano | `fetch_espn_week_player_pool`, ověřeno 2026-09-14 |
+| **ESPN stav hráče (FREEAGENT/WAIVERS, `rosterLocked`)** | platí jen pro týden, pro který se ptáme; akční je jen `status.transactionScoringPeriod` z `mSettings` | ano | zjištěno 2026-09-14 neúspěšným add/drop: pro týden 2 byl Deebo Samuel volný a Addison odemčený, v transakčním týdnu 1 byl Samuel na waiveru (zápas SF už proběhl) a Addison zamčený. Liga má `rosterLocktimeType = INDIVIDUAL_GAME` — hráč se zamkne začátkem svého zápasu v aktuálním týdnu (náš nejde pustit, volný přejde na waiver) a odemkne se po přechodu na další týden. Obchody: deadline 16. 12., schválení 48 h, veto 4 hlasy |
+| **ESPN `mSettings` scoringItems** | pravidla včetně `pointsOverrides` pro D/ST (slot 16) | ano | `League.settings.scoring_format` override zplošťuje — pro přesné skórování nepoužitelné |
+| **nflverse** | týdenní statistiky (`stats_player/stats_player_week_<season>.csv`, i kopy), schedule, `snap_counts_<season>.csv`, `players.csv` (crosswalk espn_id ↔ gsis/pfr) | ne | starý `player_stats.csv` je od 05/2025 zamrzlý; snap counts se aktualizují se zpožděním (po 1. týdnu jen 2 zápasy) |
 
 **Klíčové zjištění o "general" skóre** (2026-09-09, ověřeno napříč celým poolem): `engine_json` zdroj = PPR (medián chyby 0,7b), `espn_live` zdroj = **non-PPR** (medián chyby 1,5b) — NEJSOU stejné pravidlo, jak se dřív předpokládalo. Žádný z nich není naše pravidla ligy.
 
@@ -105,6 +109,13 @@ Všechny mají regresní test.
 3. **`scoring_format` metadata lhala** — `engine_json` bylo labelováno "ESPN non-PPR" (ve skutečnosti PPR), `espn_live` bylo labelováno "this league's own settings" (ve skutečnosti obecné non-PPR, vůbec ne naše pravidla). Opraveno na pravdivé popisky.
 4. **Return yardy/TD se nikdy nepočítaly** — nejzávažnější nález. Model vždy jen přebíral zamrzlou hodnotu z draft-day JSONu pro return bonus, nikdy se nenapojil na živá ESPN data (přestože ta data existují — mylný předpoklad z 2026-09-08). Postihlo každého return specialistu: **KaVontae Turpin 45,2 → 253,0**, Malik Washington → 275,0, Rashid Shaheed → 261,4, Ashton Dulin, Chimere Dike (239,0) a další. Opraveno stejným vzorem jako fumbles (živá data × reálné KR/KRTD sazby ligy), pro roční i týdenní model.
 
+Nálezy 2026-09-14 (týdenní vrstva realita vs. odhad):
+
+5. **Posunuté sloupce v `4_scoring_calc_league_w_01.xlsx`** — soubor vznikl dřív, než schéma dostalo `week_return_pts`; zápisy dávaly hodnoty v novém pořadí pod starou hlavičku (`week_ctp` ukazoval return body, `Unnamed: 12`). Opraveno obecně v `support_workbook_io._align_header` (každý zápis srovná hlavičku se schématem, stará data přemapuje podle jmen); w_01 opraven na místě.
+6. **nflverse přesunul data** — `player_stats.csv`/`player_stats_kicking.csv` zamrzlé od 05/2025 (proto zdánlivě „2025 ještě nevyšlo“). Přechod na `stats_player_week_<season>.csv` + nové názvy sloupců (`team`, `passing_interceptions`, `sacks_suffered`); ověřeno na 2024: 5 125 společných řádků shodných až na jednotky oprav statistik.
+7. **D/ST pásmo YA100 (<100 yd, +5) se nepočítalo** — mylný předpoklad, že ESPN pole nepublikuje.
+8. **Přesné skórování skutečností** — nový `support_league_scoring_model.py` (statId × body, D/ST override): 465/465 skutečných řádků i 469/469 projekcí týdne 1 sedí s ESPN na 0,05 b.
+
 **Praktický důsledek bugu #4 pro váš roster:** Turpin (253,0) a Chimere Dike (239,0) sedí na lavičce s vyšším CTP než startující Jaylen Waddle (138,9) a Christian Watson (134,9) — stojí za zvážení prohodit sestavu.
 
 ---
@@ -112,18 +123,28 @@ Všechny mají regresní test.
 ## 8. Skripty — přehled
 
 ### Refresh pipeline (`run_refresh_all.py`, spouští postupně)
-`run_fetch_soft_intel.py` → `run_update_rosters.py` → `run_fetch_transactions.py` → `run_build_kicker_model.py` → `run_update_ctp.py` → `run_fetch_week_proj.py` → `run_build_week_ctp.py` → `run_fetch_week_score.py`
+`run_fetch_soft_intel.py` → `run_update_rosters.py` → `run_fetch_transactions.py` → `run_build_kicker_model.py` → `run_update_ctp.py` → `run_fetch_week_proj.py` (sestavy + historie odhadů celého poolu pro aktuální a příští týden) → `run_build_week_ctp.py` → `run_fetch_week_score.py` → `run_fetch_week_stats.py` (skutečné statistiky, aktuální + předchozí týden) → `run_build_week_actual_score.py` (naše skóre skutečnosti + sladění s ESPN) → `run_fetch_week_lineups.py` (sestavy a rozpis) → `run_fetch_hard_stats.py --season 2026` (nflverse + usage)
+
+**Historie odhadů je jen tak hustá, jak často refresh běží před zápasy** — ESPN projekce přepisuje na místě (18 ze 151 hráčů se mezi 9. 9. a výkopem pohnulo o >0,5 b.). Pro týden 2+ pouštět refresh aspoň ve středu/čtvrtek před TNF a v neděli dopoledne.
 
 ### Mimo pipeline, spouštět ručně
 - `run_fetch_official_models.py --source {espn_live|engine_json|manual}` — obecné roční predikce (level 2) + extrakce do level 4 external_general.
-- `run_fetch_hard_stats.py --season YYYY` — jednou za sezónu.
+- `run_fetch_hard_stats.py --season YYYY` — jednou za uzavřenou sezónu (2024 i 2025 hotové); aktuální sezónu pouští refresh.
+- Týdenní skripty berou `--week N` pro konkrétní týden (např. doplnění po MNF nebo opravách statistik).
 - `run_init_workbooks.py` — vytvoří chybějící ongoing soubory.
 - `run_verify_official_model_scoring.py` — nezávislá PPR/non-PPR verifikace (jednorázová).
 
 ### Analytické reporty (jednorázové, ne ETL)
 - **`run_analyze_team_projections.py`** → `team_projection_check.xlsx` — Summary + per-tým listy, naše vs obecné skóre.
 - **`run_analyze_player_scoring.py`** → `player_scoring_analysis.xlsx` — Summary (year+week1, all/starters) + Season_Players + Week1_Players, srovnání naše/obecné/kalkulované napříč metodikami.
-- **`run_analyze_waiver_candidates.py`** → `waiver_candidates.xlsx` — Free_Agents + Waivers, top 10 celkem + top 3/pozice podle naší roční CTP.
+- **`run_analyze_waiver_candidates.py`** → `waiver_candidates.xlsx` — Free_Agents + Waivers, top 10 celkem + top 3/pozice podle naší roční CTP. *Nahrazeno analýzou volných hráčů níže (ponecháno pro srovnání).*
+- **`run_analyze_free_agents.py`** → `free_agent_analysis_w_NN.xlsx` (+ vstup `free_agent_notes_w_NN.csv`) — volní hráči i waivery z pohledu CzechMate pro cílový týden (aktuální týden do jeho prvního výkopu, pak další). Listy: Přehled (pravidla akvizic, naše waiver pořadí, termíny, nejlepší tahy, poznámky), Doporučení, **Volní hráči** (jen hráči bez waiveru, seřazení podle `fit_score`: zlepšení sestavy > pozice, kterou nemáme čím obsadit > pokrytí bye týdne > lepší než náš nejslabší na pozici), Naše soupiska (kdo je v nejlepší sestavě, nejlepší dostupný upgrade), QB/RB/WR/TE/K/DST (top 15), Waivers, Legenda. U každého hráče: projekce týdne (ESPN podle našich pravidel + naše CTP), sezónní projekce a na zápas, naše roční CTP, loňské a letošní body, historie po týdnech, snapy, podíl returnů, nejslabší náš hráč na pozici, **zisk nejlepší sestavy pro týden i sezónu s nejlepším kandidátem na vyhození**, termín rozhodnutí (waiver claim podle ESPN `waiverProcessDate` / výkop volného hráče, pražský čas) a verdikt. Logika v `support_free_agent_model.py`.
+
+### 8b. Týdenní review (`run_analyze_week_review.py --week N` → `week_review_w_NN.xlsx`)
+Listy: **Teams** (výsledek, sestava skutečnost vs. odhad ESPN a naše CTP, nejlepší možná sestava a body na lavičce, poznámka), **Players** (každé místo na soupisce: skutečné body a statistiky vs. poslední odhad, rozpad bodů podle zdroje, snapy, automatické flagy, šablonový souhrn, poznámka), **Estimate_History** (vývoj odhadů v čase), **Free_Agents** (top skutečné výkony volných hráčů), **Legend** (pravidla flagů).
+- **Očekávání = poslední odhad před výkopem hráčova zápasu** z `pool_proj_log`, případně z lineup logů (`week_proj_log` + jeho vlastní publikovaný total); bez odhadu před výkopem se bere první po výkopu (flag `ESTIMATE_AFTER_KICKOFF`). Logika v `support_week_review.py`.
+- **Poznámky:** po vygenerování reportu se píší do `week_review_notes_w_NN.csv` v kořeni (`scope` team/player, `team`, `player_id` nebo prázdné + `player_name`, `note`) a report se pustí znovu — poznámky se doplní do sloupce `claude_note`.
+- Kolo 1 = zkušební: odhady před výkopem existují jen pro hráče v sestavách (log z 9. 9.) a ten ještě neměl projekci returnů (u returnerů je naše CTP pod ESPN).
 
 **Než cokoliv spustíte:** zkontrolujte, jestli nemáte některý `.xlsx` otevřený v Excelu (časté selhání zápisu, `PermissionError`).
 
@@ -131,17 +152,20 @@ Všechny mají regresní test.
 
 ## 9. Testy
 
-`season_tools/test_*.py` — **116 testů**, `python -m unittest discover -p "test_*.py"` přes `C:\Users\FFUK\anaconda3\envs\my_python\python.exe`. Žádný test nedělá živé síťové volání.
+**Formát reportů** (`support_report_excel.py`, platí pro všechny nové reporty): tabulky s víc než 10 sloupci mají u číselných a úzkých sloupců popisek otočený o 90° (zarovnání dolů a vlevo) a vlevo ukotvené jen jméno hráče, pozici a NFL tým (týmové tabulky jen tým). Je-li report otevřený v Excelu, uloží se vedle jako `<název>_<datum_čas>.xlsx`.
+
+`season_tools/test_*.py` — **181 testů**, `python -m unittest discover -p "test_*.py"` přes `C:\Users\FFUK\anaconda3\envs\my_python\python.exe`. Žádný test nedělá živé síťové volání.
 
 ---
 
 ## 10. Otevřené TODO
 
 **Vysoká priorita:**
-1. Rozšířit waiver asistenta o skutečnou "kolik CTP přidá do startovní sestavy" logiku (bipartite matching), ne jen syrové CTP.
-2. Týdenní lineup optimizer — potřebuje víc týdnů `starters_by_week` dat.
+1. ~~Rozšířit waiver asistenta o „kolik přidá do startovní sestavy“~~ — hotovo 2026-09-14 (`run_analyze_free_agents.py`). Zbývá: hodnota lavičky pro bye týdny a zranění (teď se počítá jen nejlepší sestava).
+2. Týdenní lineup optimizer (dopředu) — `starters_by_week` se už plní a zpětné optimum sestavy počítá week review; chybí verze nad projekcemi příštího týdne.
 3. D/ST a K nemají živý týdenní model tak bohatý jako offense (K/D/ST weekly už funguje díky `support_kicker_model.py`/`support_week_dst_model.py`, ale sezónní D/ST pořád jede na statickém `dst_2025` z JSONu — žádný live per-team model).
-4. `1_stats_nflverse_global_y` pro 2025 sezónu, jakmile nflverse publikuje.
+4. Pravidelné spouštění refreshe před zápasy (středa/čtvrtek + neděle ráno), aby `pool_proj_log` měl skutečnou historii odhadů — kandidát na plánovanou úlohu.
+5. Zvážit přechod kicker modelu z baseline 2024 na 2025 (data jsou nově k dispozici) — metodická změna, nedělat potichu.
 
 **Střední priorita:**
 5. `global_generic_models` (level 4 external, potřebuje placený FantasyPros/Yahoo klíč, nedodán).
@@ -161,6 +185,7 @@ cd season_tools
 python run_refresh_all.py --auto-approve-soft-intel
 python run_analyze_player_scoring.py
 python run_analyze_waiver_candidates.py
+python run_analyze_week_review.py --week 1
 ```
 
 Zkontrolujte, že žádný `.xlsx` není otevřený v Excelu, než spustíte cokoliv, co zapisuje.

@@ -10,10 +10,10 @@ Points-allowed and yards-allowed bands are mutually-exclusive, probability-weigh
 values in ESPN's breakdown (a defense can only actually land in one band each week, so a
 fractional value like 0.35 means "35% chance this is the band"), not simple counts — scored
 exactly like a probability-weighted category, same idea as the season model's own pa_band/ya_band
-math. Two of this league's own bands (points allowed 22-27, yards allowed under 100) have no
-ESPN breakdown field mapped to them below and simply never contribute — a real, legitimate gap
-(this league's rule table is coarser in that one spot than ESPN's breakdown granularity), not a
-bug: DST_BAND_TO_ABBR only maps fields ESPN actually publishes.
+math. Two of ESPN's bands (points allowed 22-27, yards allowed 300-349) have no rule at all in
+this league (worth 0), so they stay unmapped. Yards allowed under 100 (YA100, +5.0) IS mapped —
+an earlier version of this module assumed ESPN never publishes that field, but week 1 actuals
+(2026-09-14) carry 'defensiveLessThan100YardsAllowed' like every other band.
 
 Touchdowns (interception/fumble/punt-return/kickoff-return/blocked-kick-return) all score the
 same 6.0 in this league, so this uses ONLY the one CONSOLIDATED field
@@ -27,7 +27,7 @@ DST_BAND_TO_ABBR = {
     'defensive7To13PointsAllowed': 'PA7', 'defensive14To17PointsAllowed': 'PA14',
     'defensive18To21PointsAllowed': 'PA18', 'defensive28To34PointsAllowed': 'PA28',
     'defensive35To45PointsAllowed': 'PA35', 'defensive45PlusPointsAllowed': 'PA46',
-    'defensive100To199YardsAllowed': 'YA199', 'defensive200To299YardsAllowed': 'YA299',
+    'defensiveLessThan100YardsAllowed': 'YA100', 'defensive100To199YardsAllowed': 'YA199', 'defensive200To299YardsAllowed': 'YA299',
     'defensive350To399YardsAllowed': 'YA399', 'defensive400To449YardsAllowed': 'YA449',
     'defensive450To499YardsAllowed': 'YA499', 'defensive500To549YardsAllowed': 'YA549',
     'defensive550PlusYardsAllowed': 'YA550',

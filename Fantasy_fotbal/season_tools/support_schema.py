@@ -64,13 +64,42 @@ def get_stat_metric_columns() -> list:
     ]
 
 
+def get_week_extra_stat_columns() -> list:
+    """Raw stat columns the weekly ESPN whole-pool tables (1_stats_espn_global_w_<week>/
+    week_stats_*, 2_proj_espn_global_w_<week>/pool_proj_*) carry ON TOP of the 16 canonical
+    metrics — what this league scores that the canonical set can't express: kickoff vs punt
+    returns split out, 2-pt conversions, kicker distance bands, D/ST counting stats. Same bare
+    (actuals) vs 'proj_' (projections) naming as get_stat_metric_columns.
+    """
+    return [
+        'kick_return_yd', 'kick_return_td', 'punt_return_yd', 'punt_return_td', 'two_pt_conv',
+        'fg_made_0_39', 'fg_made_40_49', 'fg_made_50_plus', 'fg_missed', 'pat_made', 'pat_missed',
+        'dst_points_allowed', 'dst_yards_allowed', 'dst_sacks', 'dst_int', 'dst_fumble_rec',
+        'dst_td', 'dst_safety', 'dst_blocked_kicks',
+    ]
+
+
+def get_espn_week_identity_columns() -> list:
+    """Leading columns shared by every weekly whole-pool table — one row per player of ESPN's
+    ENTIRE player pool (rostered, waivers and free agents alike), not just this league's lineups.
+    fantasy_team is empty for a player nobody rosters; kickoff_utc/game_state describe that
+    player's own NFL game this week (game_state as of the row's pulled_at: not_started /
+    in_progress / final / no_game).
+    """
+    return [
+        'player_id', 'player_name', 'pos', 'nfl_team', 'opponent', 'fantasy_team', 'espn_status',
+        'injury_status', 'week', 'kickoff_utc', 'game_state',
+    ]
+
+
 def get_league_config() -> dict:
-    return {'league_id': 725845, 'season': 2026}
+    return {'league_id': 725845, 'season': 2026, 'our_team': 'CzechMate'}
 
 
 def get_all_workbook_names() -> list:
-    # The five period-scoped workbook families (stats_nflverse_year, proj_espn_week,
-    # scoring_calc_week, scoring_external_week, roster_espn_draft) are deliberately absent: each
+    # The six period-scoped workbook families (stats_nflverse_year, stats_espn_week,
+    # proj_espn_week, scoring_calc_week, scoring_external_week, roster_espn_draft) are
+    # deliberately absent: each
     # is split one workbook per season/week and created on demand by its own run_*.py, not
     # pre-created here — see this module's own docstring on the naming convention.
     return [
@@ -82,6 +111,8 @@ def get_all_workbook_names() -> list:
 def get_workbook_schema(workbook: str) -> dict:
     if workbook == 'stats_nflverse_year':
         return _stats_nflverse_year_schema()
+    elif workbook == 'stats_espn_week':
+        return _stats_espn_week_schema()
     elif workbook == '2_proj_all_global_y':
         return _proj_all_year_schema()
     elif workbook == 'proj_espn_week':
@@ -150,10 +181,58 @@ def _stats_nflverse_year_schema() -> dict:
                 'source', 'pulled_at',
             ],
         },
+        # Role/usage context per player-week (snap shares, target share, air yards) — the "why"
+        # behind a boom/bust in run_analyze_week_review.py. Joined to our ESPN player_id exactly
+        # through nflverse's own players.csv crosswalk (gsis_id/pfr_id -> espn_id), falling back
+        # to the name/team resolver only when that crosswalk has no espn_id. Offense positions only.
+        'player_usage_weekly': {
+            'write_mode': 'snapshot',
+            'primary_key': ['player_id', 'week'],
+            'columns': [
+                'player_id', 'gsis_id', 'player_name', 'pos', 'team', 'season', 'week',
+                'offense_snaps', 'offense_pct', 'st_snaps', 'st_pct', 'carries', 'targets',
+                'target_share', 'air_yards_share', 'wopr', 'receiving_air_yards', 'source', 'pulled_at',
+            ],
+        },
         '_sources_log': {
             'write_mode': 'append',
             'primary_key': ['source_name', 'last_pulled_at'],
             'columns': ['source_name', 'url', 'pull_method', 'last_pulled_at', 'coverage_note'],
+        },
+    }
+
+
+def _stats_espn_week_schema() -> dict:
+    """One 1_stats_espn_global_w_<week>.xlsx per NFL week (path built by run_fetch_week_stats.py:
+    f'1_stats_espn_global_w_{week:02d}.xlsx') — the REAL game stats of every player in ESPN's
+    pool that week (level 1: hard facts, 'global': true regardless of scoring rules). Source is the
+    league's kona_player_info view (statSourceId=0 = actual), which covers free agents too, not
+    just the lineups box_scores(week) would give.
+
+    raw_stats_json keeps the complete stat line keyed by ESPN statId — every category the league
+    could ever score (long-TD and yardage-game bonus flags, 2-pt conversions, D/ST bands), not
+    just the columns flattened out here — so a past week can be rescored exactly if the rules
+    ever change (support_league_scoring_model.score_stat_line reads it directly).
+
+    week_stats_log is the changelog (append_rows_if_changed on raw_stats_json): mid-game pulls and
+    ESPN's later stat corrections each add a row, so a week's final numbers can be traced back.
+    """
+    columns = (
+        get_espn_week_identity_columns()
+        + get_stat_metric_columns()
+        + get_week_extra_stat_columns()
+        + ['raw_stats_json', 'source_data_as_of', 'pulled_at', 'source']
+    )
+    return {
+        'week_stats_current': {
+            'write_mode': 'snapshot',
+            'primary_key': ['player_id'],
+            'columns': columns,
+        },
+        'week_stats_log': {
+            'write_mode': 'append',
+            'primary_key': ['log_id'],
+            'columns': ['log_id'] + columns,
         },
     }
 
@@ -227,7 +306,34 @@ def _proj_espn_week_schema() -> dict:
             'primary_key': ['log_id'],
             'columns': ['log_id'] + columns,
         },
+        # The WHOLE player pool's projection for this week (kona_player_info, statSourceId=1) —
+        # rostered, waivers and free agents — not just the lineups week_proj_* covers.
+        # proj_fantasy_pts_published is ESPN's league-scored projected total (matches
+        # support_league_scoring_model on raw_proj_json for 469/469 players, 2026-09-14).
+        # pool_proj_log is the estimate HISTORY (append_rows_if_changed on the projection and
+        # injury status): every pull that moved a player's projection adds a row, which is what
+        # run_analyze_week_review.py reads to pick the last estimate before that player's kickoff,
+        # and what any future "how did the estimate evolve" analysis builds on.
+        'pool_proj_current': {
+            'write_mode': 'snapshot',
+            'primary_key': ['player_id'],
+            'columns': _pool_proj_columns(),
+        },
+        'pool_proj_log': {
+            'write_mode': 'append',
+            'primary_key': ['log_id'],
+            'columns': ['log_id'] + _pool_proj_columns(),
+        },
     }
+
+
+def _pool_proj_columns() -> list:
+    return (
+        get_espn_week_identity_columns()
+        + [f'proj_{metric}' for metric in get_stat_metric_columns()]
+        + [f'proj_{metric}' for metric in get_week_extra_stat_columns()]
+        + ['proj_fantasy_pts_published', 'raw_proj_json', 'source_data_as_of', 'pulled_at', 'source']
+    )
 
 
 def _news_espn_year_schema() -> dict:
@@ -347,6 +453,22 @@ def _scoring_calc_week_schema() -> dict:
                 'week_core', 'week_fumble_pts', 'week_return_pts', 'week_ctp', 'quality', 'source_data_as_of', 'as_of_date',
             ],
         },
+        # Our own score of the REAL week — 1_stats_espn_global_w_<week>.xlsx's raw_stats_json run
+        # through this league's full rule set (support_league_scoring_model.py: exact, bonuses and
+        # D/ST bands included, unlike week_ctp's core-only projection methodology). pts_* split
+        # the total by where it came from; espn_actual_pts/diff_vs_espn reconcile it against
+        # ESPN's own total (4_scoring_external_league_w_<week>.xlsx/week_actual_current).
+        # Snapshot only — reproducible from the stats log plus the rules.
+        'week_actual_calc': {
+            'write_mode': 'snapshot',
+            'primary_key': ['player_id'],
+            'columns': [
+                'player_id', 'player_name', 'pos', 'nfl_team', 'fantasy_team', 'week', 'game_state',
+                'pts_total', 'pts_yardage', 'pts_td', 'pts_bonus', 'pts_turnover', 'pts_return',
+                'pts_kicking', 'pts_dst', 'pts_other', 'espn_actual_pts', 'diff_vs_espn',
+                'quality', 'source_data_as_of', 'as_of_date',
+            ],
+        },
     }
 
 
@@ -400,7 +522,28 @@ def _scoring_external_week_schema() -> dict:
             'primary_key': ['log_id'],
             'columns': ['log_id'] + columns,
         },
+        # ESPN's own league-scored ACTUAL total for every pool player with stats this week
+        # (appliedTotal of the statSourceId=0 line, written by run_fetch_week_stats.py) — the
+        # external reference support_league_scoring_model's own total is reconciled against.
+        # week_actual_log records mid-game movement and stat corrections.
+        'week_actual_current': {
+            'write_mode': 'snapshot',
+            'primary_key': ['player_id'],
+            'columns': _week_actual_columns(),
+        },
+        'week_actual_log': {
+            'write_mode': 'append',
+            'primary_key': ['log_id'],
+            'columns': ['log_id'] + _week_actual_columns(),
+        },
     }
+
+
+def _week_actual_columns() -> list:
+    return [
+        'player_id', 'player_name', 'pos', 'nfl_team', 'fantasy_team', 'week', 'game_state',
+        'espn_actual_pts', 'source_data_as_of', 'pulled_at', 'source',
+    ]
 
 
 def _roster_espn_year_schema() -> dict:
@@ -415,15 +558,30 @@ def _roster_espn_year_schema() -> dict:
             'primary_key': ['log_id'],
             'columns': ['log_id', 'date', 'team', 'action', 'player_id', 'player_name', 'counter_team', 'note', 'source'],
         },
+        # Every roster spot of every team per week — starters AND bench (is_starter), since
+        # "points left on the bench" needs both. Written by run_fetch_week_lineups.py from
+        # box_scores(week): a re-run replaces that week's rows (lineups can change until each
+        # player's game locks), other weeks are kept — hence snapshot-per-week, not append.
         'starters_by_week': {
-            'write_mode': 'append',
+            'write_mode': 'snapshot',
             'primary_key': ['team', 'week', 'player_id'],
-            'columns': ['team', 'week', 'player_id', 'player_name', 'pos', 'slot', 'actual_points'],
+            'columns': [
+                'team', 'week', 'player_id', 'player_name', 'pos', 'nfl_team', 'slot', 'is_starter',
+                'projected_points', 'actual_points', 'pulled_at',
+            ],
         },
+        # The whole season's head-to-head schedule in one pull (mMatchupScore). Scores are live
+        # during a week and empty for weeks not yet played; result_locked once ESPN names a winner.
+        # team_away is empty for a bye.
+        # Keyed by ESPN's own matchup id: playoff matchups exist in the schedule before their
+        # teams are known, so (week, team_home, team_away) isn't unique until they're decided.
         'matchup_schedule': {
             'write_mode': 'snapshot',
-            'primary_key': ['week', 'team_home', 'team_away'],
-            'columns': ['week', 'team_home', 'team_away', 'score_home', 'score_away', 'result_locked'],
+            'primary_key': ['matchup_id'],
+            'columns': [
+                'week', 'matchup_id', 'team_home', 'team_away', 'score_home', 'score_away',
+                'projected_home', 'projected_away', 'winner', 'result_locked', 'pulled_at',
+            ],
         },
     }
 

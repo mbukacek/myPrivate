@@ -1,53 +1,59 @@
-"""Entry point — pull this week's RAW per-player stat breakdown (level 2: performance
-predictions, not yet scored) into 2_proj_espn_global_w_<week>.xlsx.
+"""Entry point — weekly raw stat PROJECTIONS (level 2: performance predictions, not yet scored)
+into 2_proj_espn_global_w_<week>.xlsx. Two independent parts:
 
-This is the INPUT run_build_week_ctp.py needs to compute our own weekly CTP
-(4_scoring_calc_league_w_<week>.xlsx) — the same espn_api.League.box_scores(week) call already
-used by run_fetch_week_score.py for the final published total
-(4_scoring_external_league_w_<week>.xlsx), just keeping the raw stat categories (yards, TDs,
-INTs, fumbles, ...) instead of collapsing them to one number. See support_sources.
-fetch_espn_league_scored_week_projection's docstring for why only the CURRENT NFL week is ever
-fetchable, and support_transform.transform_week_box_score_to_proj for the no-scaling mapping
-(unlike the season version, this breakdown is already a single week's number, not a per-game rate).
+1. Lineups (week_proj_current / week_proj_log) — the CURRENT week's box score breakdown for
+   players in this league's lineups. This is the INPUT run_build_week_ctp.py needs for our own
+   weekly CTP (4_scoring_calc_league_w_<week>.xlsx) — the same espn_api.League.box_scores(week)
+   call run_fetch_week_score.py uses for the published total, keeping the raw categories instead
+   of one number. See support_sources.fetch_espn_league_scored_week_projection for why only the
+   current week is fetchable this way.
 
-One workbook per NFL week (same one-file-per-period split as every other '_w' workbook):
-  - week_proj_current: this week's raw stat projection, one row per (team, player_id).
-  - week_proj_log: the changelog — append_rows_if_changed, only grows when a re-pull actually
-    changes a player's raw stats for the week.
+2. Whole pool (pool_proj_current / pool_proj_log, added 2026-09-14) — every rostered, waiver and
+   free-agent player's projection (kona_player_info, statSourceId=1) for the current AND the next
+   week. pool_proj_log is the ESTIMATE HISTORY: a row whenever a player's projection or injury
+   status moved since the last logged pull. ESPN overwrites its projections in place (18 of 151
+   rostered players moved >0.5 pt between 2026-09-09 and kickoff), so this log is the only record
+   of what the estimate was at any given time — run_analyze_week_review.py reads the last row
+   before each player's kickoff as "the last estimate". Running this regularly through the week
+   (run_refresh_all.py does) is what makes that history dense enough to be useful.
 
 Usage:
     python run_fetch_week_proj.py
+    python run_fetch_week_proj.py --week 2        # whole-pool part for one week only
 """
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 from espn_api.football import League
 
 from support_schema import get_league_config, get_stat_metric_columns
 from support_sources import (
-    fetch_espn_league_scored_week_projection, get_espn_credentials, pulled_at_timestamp,
+    default_week_window, fetch_espn_league_scored_week_projection, fetch_espn_week_player_pool,
+    get_espn_credentials, pulled_at_timestamp,
 )
-from support_transform import transform_week_box_score_to_proj, transform_week_box_score_to_proj_log
+from support_transform import transform_espn_week_pool_to_proj, transform_week_box_score_to_proj, transform_week_box_score_to_proj_log
 from support_validate import has_blocking_errors, validate_dataframe
-from support_workbook_io import append_rows_if_changed, create_workbook, ensure_tabs_exist, next_log_id, upsert_snapshot
+from support_workbook_io import (
+    append_rows_if_changed, create_workbook, ensure_tabs_exist, next_log_id, upsert_snapshot, write_current_and_changelog,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 WORKBOOK = 'proj_espn_week'
 FILE_PREFIX = '2_proj_espn_global_w'
 SOURCE_NAME = "ESPN league.box_scores (mMatchupScore, raw weekly breakdown)"
+POOL_SOURCE_NAME = 'ESPN kona_player_info (statSourceId=1, weekly projection)'
 
 
-def run() -> None:
-    swid, espn_s2 = get_espn_credentials()
-    if not swid or not espn_s2:
-        print('ESPN_SWID / ESPN_S2 not set (env or season_tools/.env) — aborting.')
-        return
+def _passes_validation(rows, tab: str) -> bool:
+    findings = validate_dataframe(rows, WORKBOOK, tab)
+    for finding in findings:
+        print(f"[{finding['severity']}] {finding['check']}: {finding['detail']}")
+    return not has_blocking_errors(findings)
 
-    league_config = get_league_config()
-    league = League(league_id=league_config['league_id'], year=league_config['season'], espn_s2=espn_s2, swid=swid)
-    week = league.current_week
 
+def run_lineup_projection(league_config: dict, swid: str, espn_s2: str, week: int) -> None:
     raw = fetch_espn_league_scored_week_projection(league_config['league_id'], league_config['season'], swid, espn_s2, week)
     if len(raw) == 0:
         print(f'no box score data for week {week} — nothing to load')
@@ -55,11 +61,7 @@ def run() -> None:
 
     pulled_at = pulled_at_timestamp()
     current_rows = transform_week_box_score_to_proj(raw, week, SOURCE_NAME, pulled_at)
-
-    findings = validate_dataframe(current_rows, WORKBOOK, 'week_proj_current')
-    for finding in findings:
-        print(f"[{finding['severity']}] {finding['check']}: {finding['detail']}")
-    if has_blocking_errors(findings):
+    if not _passes_validation(current_rows, 'week_proj_current'):
         print('blocking errors found — aborting write')
         return
 
@@ -80,5 +82,44 @@ def run() -> None:
     print(f'wrote {written} row(s) to {path.name}/week_proj_current, logged {logged} changed row(s) to week_proj_log')
 
 
+def run_pool_projection(league_config: dict, swid: str, espn_s2: str, week: int) -> None:
+    raw_pool = fetch_espn_week_player_pool(league_config['league_id'], league_config['season'], swid, espn_s2, week)
+    pulled_at = pulled_at_timestamp()
+    rows = transform_espn_week_pool_to_proj(raw_pool, POOL_SOURCE_NAME, pulled_at)
+    if len(rows) == 0:
+        print(f'week {week}: ESPN has no projections yet — nothing to load')
+        return
+    if not _passes_validation(rows, 'pool_proj_current'):
+        print(f'week {week}: blocking errors in pool projections — not written')
+        return
+    path = BASE_DIR / f'{FILE_PREFIX}_{week:02d}.xlsx'
+    written, logged = write_current_and_changelog(
+        path, WORKBOOK, 'pool_proj_current', 'pool_proj_log', rows,
+        key_cols=['player_id'], compare_cols=['raw_proj_json', 'proj_fantasy_pts_published', 'injury_status'],
+    )
+    print(f'week {week}: wrote {written} pool projection(s) to {path.name}/pool_proj_current, logged {logged} changed estimate(s)')
+
+
+def run(requested_week: int | None) -> None:
+    swid, espn_s2 = get_espn_credentials()
+    if not swid or not espn_s2:
+        print('ESPN_SWID / ESPN_S2 not set (env or season_tools/.env) — aborting.')
+        return
+
+    league_config = get_league_config()
+    league = League(league_id=league_config['league_id'], year=league_config['season'], espn_s2=espn_s2, swid=swid)
+    if requested_week is None:
+        run_lineup_projection(league_config, swid, espn_s2, league.current_week)
+    for week in default_week_window(league.current_week, requested_week, offsets=(0, 1)):
+        run_pool_projection(league_config, swid, espn_s2, week)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description='Fetch weekly raw stat projections (lineups + whole-pool estimate history).')
+    parser.add_argument('--week', type=int, default=None, help='whole-pool projection for one week only (skips the lineup part)')
+    args = parser.parse_args()
+    run(args.week)
+
+
 if __name__ == '__main__':
-    run()
+    main()

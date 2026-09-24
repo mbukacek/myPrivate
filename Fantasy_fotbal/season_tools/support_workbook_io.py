@@ -30,6 +30,12 @@ from openpyxl.utils import get_column_letter
 from support_schema import get_workbook_schema
 
 
+def _cell_value(value):
+    """numpy scalars (numpy.bool_, numpy.int64, ... — what DataFrame.iterrows hands back for a
+    typed column) -> the plain Python value openpyxl knows how to write."""
+    return value.item() if hasattr(value, 'item') and type(value).__module__ == 'numpy' else value
+
+
 def workbook_path(base_dir: Path, workbook: str) -> Path:
     return Path(base_dir) / f'{workbook}.xlsx'
 
@@ -42,6 +48,30 @@ def apply_autofilter(sheet) -> None:
     last_column_letter = get_column_letter(sheet.max_column)
     last_row = max(sheet.max_row, 1)
     sheet.auto_filter.ref = f'A1:{last_column_letter}{last_row}'
+
+
+def _align_header(sheet, columns: list) -> bool:
+    """Make the sheet's header row exactly `columns`, re-laying any existing data rows out by
+    their OLD header names (a column the file never had comes back empty). Returns True if the
+    header had to change.
+
+    Every writer below lays rows out in the CURRENT schema order, so a file created before its
+    schema gained a column would otherwise get new-order values under its old header — the real
+    2026-09-14 bug: 4_scoring_calc_league_w_01.xlsx predated 'week_return_pts', so its 'week_ctp'
+    header sat above the return points (see test_workbook_io_roundtrip.OutdatedHeaderTests).
+    """
+    header = [cell.value for cell in sheet[1]] if sheet.max_row >= 1 else []
+    while header and header[-1] is None:
+        header.pop()
+    if header == list(columns):
+        return False
+    data_rows = list(sheet.iter_rows(min_row=2, values_only=True))
+    sheet.delete_rows(1, sheet.max_row)
+    sheet.append(list(columns))
+    for values in data_rows:
+        by_name = {name: value for name, value in zip(header, values) if name is not None}
+        sheet.append([by_name.get(col) for col in columns])
+    return True
 
 
 def create_workbook(path: Path, workbook: str) -> None:
@@ -64,18 +94,24 @@ def ensure_tabs_exist(path: Path, workbook: str) -> list:
     data_hard_stats_2024.xlsx existed before kicker_stats_season was added to the schema; without
     this, append_rows would KeyError on a sheet that was never there to begin with. Returns the
     names of any tabs that were actually added (empty list if the file already had them all).
+    Existing tabs whose header drifted from the schema (a column added since the file was
+    created) are realigned too — see _align_header — but aren't counted as 'added'.
     """
     schema = get_workbook_schema(workbook)
     with open(path, 'rb') as file_handle:
         wb = openpyxl.load_workbook(file_handle)
     added = []
+    realigned = False
     for tab_name, tab_schema in schema.items():
         if tab_name not in wb.sheetnames:
             sheet = wb.create_sheet(tab_name)
             sheet.append(tab_schema['columns'])
             apply_autofilter(sheet)
             added.append(tab_name)
-    if added:
+        elif _align_header(wb[tab_name], tab_schema['columns']):
+            apply_autofilter(wb[tab_name])
+            realigned = True
+    if added or realigned:
         wb.save(path)
     wb.close()
     return added
@@ -125,8 +161,9 @@ def append_rows(path: Path, workbook: str, tab: str, new_rows: pd.DataFrame) -> 
     with open(path, 'rb') as file_handle:
         wb = openpyxl.load_workbook(file_handle)
     sheet = wb[tab]
+    _align_header(sheet, columns)
     for _, row in ordered.iterrows():
-        sheet.append([row[col] for col in columns])
+        sheet.append([_cell_value(row[col]) for col in columns])
     apply_autofilter(sheet)
     wb.save(path)
     wb.close()
@@ -144,8 +181,9 @@ def replace_snapshot(path: Path, workbook: str, tab: str, rows: pd.DataFrame) ->
     sheet = wb[tab]
     if sheet.max_row > 1:
         sheet.delete_rows(2, sheet.max_row - 1)
+    _align_header(sheet, columns)
     for _, row in ordered.iterrows():
-        sheet.append([row[col] for col in columns])
+        sheet.append([_cell_value(row[col]) for col in columns])
     apply_autofilter(sheet)
     wb.save(path)
     wb.close()
@@ -245,6 +283,24 @@ def append_rows_if_changed(path: Path, workbook: str, tab: str, new_rows: pd.Dat
         keep_mask.append(any(_value_changed(prior[col], row[col]) for col in compare_cols))
     filtered = new_rows[keep_mask]
     return append_rows(path, workbook, tab, filtered)
+
+
+def write_current_and_changelog(path: Path, workbook: str, current_tab: str, log_tab: str, rows: pd.DataFrame, key_cols: list, compare_cols: list, order_col: str = 'pulled_at') -> tuple:
+    """The current-snapshot + changelog pattern in one call, for a tab pair with ONE writer:
+    current_tab is replaced wholesale by rows, and log_tab gets (rows + log_id) for exactly the
+    keys whose compare_cols moved since that key's latest log entry. Creates the workbook (or any
+    missing tab) first. Returns (rows written to current_tab, rows appended to log_tab).
+    """
+    if not Path(path).exists():
+        create_workbook(path, workbook)
+    else:
+        ensure_tabs_exist(path, workbook)
+    written = replace_snapshot(path, workbook, current_tab, rows)
+    log_rows = rows.reset_index(drop=True).copy()
+    start_id = next_log_id(path, log_tab)
+    log_rows.insert(0, 'log_id', range(start_id, start_id + len(log_rows)))
+    logged = append_rows_if_changed(path, workbook, log_tab, log_rows, key_cols=key_cols, compare_cols=compare_cols, order_col=order_col)
+    return written, logged
 
 
 def next_log_id(path: Path, tab: str) -> int:

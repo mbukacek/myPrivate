@@ -21,17 +21,27 @@ Runs, in order, everything that has a genuinely live source worth re-pulling on 
      week: its week_score_log tab is the audit trail this was added for (2026-09-09) — a growing
      gap there against step 7's week_ctp is exactly the "is our methodology drifting" signal this
      whole pair of steps exists to catch.
+  9. actual week stats (run_fetch_week_stats.py, added 2026-09-14) — the whole pool's real stat
+     lines and ESPN's actual totals, current + previous week (1_stats_espn_global_w_NN.xlsx,
+     4_scoring_external_league_w_NN.xlsx).
+ 10. our score of the actual week (run_build_week_actual_score.py) — exact league scoring of
+     step 9, reconciled against ESPN (4_scoring_calc_league_w_NN.xlsx/week_actual_calc).
+ 11. lineups + matchup schedule (run_fetch_week_lineups.py) — starters/bench per team per week.
+ 12. nflverse stats + usage for the CURRENT season (run_fetch_hard_stats.py --season <league
+     season>) — snap shares/target share for the week review.
+Step 6 now also logs the whole pool's projection history for the current and next week — the
+"last estimate before kickoff" run_analyze_week_review.py compares reality against is only as
+good as how often this routine ran before the games.
 
 Deliberately NOT included, because there is no live source to refresh them from right now:
   - run_fetch_official_models.py --source engine_json: reads a static local JSON snapshot
     (fantasy_2026_v2.1_sources/fantasy_2026_inputs_v031.json, source_data_as_of=2026-08-30);
     re-running it against the same file just adds duplicate-content rows with a new pulled_at.
     Only worth running by hand when a fresher raw-stat export (--source manual) shows up.
-  - run_fetch_hard_stats.py: pulls one COMPLETED historical NFL season (nflverse) — a one-time
-    per-season load, not something that changes week to week.
+  - run_fetch_hard_stats.py for PAST seasons: a completed season is a one-time load.
 
-Analysis scripts (run_analyze_team_projections.py) should be run AFTER this, not before, so they
-see today's data.
+Analysis scripts (run_analyze_team_projections.py, run_analyze_week_review.py) should be run
+AFTER this, not before, so they see today's data.
 
 Usage:
     python run_refresh_all.py
@@ -44,22 +54,31 @@ import subprocess
 import sys
 from pathlib import Path
 
-STEPS = [
-    ('soft intel (injuries)', 'run_fetch_soft_intel.py'),
-    ('current rosters', 'run_update_rosters.py'),
-    ('recent transactions', 'run_fetch_transactions.py'),
-    ('kicker model', 'run_build_kicker_model.py'),
-    ('offense/D-ST CTP recompute', 'run_update_ctp.py'),
-    ('this week\'s raw stat projection', 'run_fetch_week_proj.py'),
-    ('this week\'s own CTP', 'run_build_week_ctp.py'),
-    ('this week\'s league-scored check', 'run_fetch_week_score.py'),
-]
+from support_schema import get_league_config
+
+
+def get_steps() -> list:
+    """(label, script, extra args) in run order."""
+    return [
+        ('soft intel (injuries)', 'run_fetch_soft_intel.py', []),
+        ('current rosters', 'run_update_rosters.py', []),
+        ('recent transactions', 'run_fetch_transactions.py', []),
+        ('kicker model', 'run_build_kicker_model.py', []),
+        ('offense/D-ST CTP recompute', 'run_update_ctp.py', []),
+        ('weekly raw stat projections + estimate history', 'run_fetch_week_proj.py', []),
+        ('this week\'s own CTP', 'run_build_week_ctp.py', []),
+        ('this week\'s league-scored check', 'run_fetch_week_score.py', []),
+        ('actual week stats', 'run_fetch_week_stats.py', []),
+        ('our score of the actual week', 'run_build_week_actual_score.py', []),
+        ('lineups + matchup schedule', 'run_fetch_week_lineups.py', []),
+        ('nflverse stats + usage, current season', 'run_fetch_hard_stats.py', ['--season', str(get_league_config()['season'])]),
+    ]
 
 
 def run(auto_approve_soft_intel: bool) -> None:
     season_tools_dir = Path(__file__).resolve().parent
-    for label, script in STEPS:
-        args = [sys.executable, str(season_tools_dir / script)]
+    for label, script, extra_args in get_steps():
+        args = [sys.executable, str(season_tools_dir / script)] + extra_args
         if script == 'run_fetch_soft_intel.py' and auto_approve_soft_intel:
             args.append('--auto-approve')
         print(f'--- {label} ({script}) ---')

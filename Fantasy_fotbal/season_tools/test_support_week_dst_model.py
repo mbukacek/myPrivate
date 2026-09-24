@@ -26,6 +26,14 @@ class ComputeWeekDstPointsTests(unittest.TestCase):
         expected = 0.1 * 5.0 + 0.3 * 3.0 + 2.5 * 1.0 + 0.8 * 2.0 + 0.5 * 2.0 + 0.15 * 6.0
         self.assertAlmostEqual(points, expected)
 
+    def test_under_100_yards_allowed_band_is_scored(self):
+        # Regression (found 2026-09-14): this league DOES score YA100 (+5.0), and ESPN's
+        # breakdown does carry 'defensiveLessThan100YardsAllowed' (seen in week 1 actuals) — the
+        # band was left unmapped on the wrong assumption that ESPN never publishes it.
+        points_by_abbr = {**_real_league_points_by_abbr(), 'YA100': 5.0}
+        points = compute_week_dst_points({'defensiveLessThan100YardsAllowed': 0.05}, points_by_abbr)
+        self.assertAlmostEqual(points, 0.05 * 5.0)
+
     def test_unmapped_fields_contribute_nothing(self):
         points = compute_week_dst_points({'defensiveTotalTackles': 100.0, 'defensivePassesDefensed': 5.0}, _real_league_points_by_abbr())
         self.assertEqual(points, 0.0)

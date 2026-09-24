@@ -7,38 +7,54 @@ support_workbook_io.append_rows/replace_snapshot.
 """
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta, timezone
+
 import pandas as pd
+from espn_api.football.constant import PLAYER_STATS_MAP
 
 from support_ids import resolve_player_ids
-from support_schema import get_stat_metric_columns
+from support_schema import get_espn_week_identity_columns, get_stat_metric_columns, get_week_extra_stat_columns, get_workbook_schema
+from support_workbook_io import is_missing_value
 
 
 def transform_nflverse_to_player_stats_weekly(
     raw_stats: pd.DataFrame, player_index: pd.DataFrame, source_name: str, pulled_at: str,
 ) -> pd.DataFrame:
-    """nflverse weekly player stats (support_sources.fetch_nflverse_player_stats) -> player_stats_weekly."""
-    resolved = resolve_player_ids(raw_stats, player_index, name_col='player_display_name', team_col='recent_team')
+    """nflverse weekly player stats (support_sources.fetch_nflverse_player_stats) -> player_stats_weekly.
+
+    Reads both nflverse column vintages: the stats_player release (2026-09 onward: team,
+    passing_interceptions, sacks_suffered, kickoff/punt_return_yards) and the retired
+    player_stats.csv (recent_team, interceptions, sacks) — see support_sources'
+    NFLVERSE_PLAYER_STATS_URL_TEMPLATE for the move.
+    """
+    team_col = 'team' if 'team' in raw_stats.columns else 'recent_team'
+    resolved = resolve_player_ids(raw_stats, player_index, name_col='player_display_name', team_col=team_col)
+    has_return_columns = 'kickoff_return_yards' in raw_stats.columns or 'punt_return_yards' in raw_stats.columns
 
     rows = []
     for _, source_row in resolved.iterrows():
         fumbles_lost = (
-            float(source_row.get('sack_fumbles_lost') or 0)
-            + float(source_row.get('rushing_fumbles_lost') or 0)
-            + float(source_row.get('receiving_fumbles_lost') or 0)
+            _number_or_zero(source_row.get('sack_fumbles_lost'))
+            + _number_or_zero(source_row.get('rushing_fumbles_lost'))
+            + _number_or_zero(source_row.get('receiving_fumbles_lost'))
         )
+        return_yd = None
+        if has_return_columns:
+            return_yd = _number_or_zero(source_row.get('kickoff_return_yards')) + _number_or_zero(source_row.get('punt_return_yards'))
         rows.append({
             'player_id': source_row['player_id'],
             'player_name': source_row['player_display_name'],
             'pos': source_row['position'],
-            'team': source_row['recent_team'],
+            'team': source_row[team_col],
             'season': int(source_row['season']),
             'week': int(source_row['week']),
             'pass_att': source_row.get('attempts'),
             'pass_cmp': source_row.get('completions'),
             'pass_yd': source_row.get('passing_yards'),
             'pass_td': source_row.get('passing_tds'),
-            'interceptions': source_row.get('interceptions'),
-            'sacks': source_row.get('sacks'),
+            'interceptions': _first_present(source_row, ('passing_interceptions', 'interceptions')),
+            'sacks': _first_present(source_row, ('sacks_suffered', 'sacks')),
             'rush_att': source_row.get('carries'),
             'rush_yd': source_row.get('rushing_yards'),
             'rush_td': source_row.get('rushing_tds'),
@@ -47,12 +63,26 @@ def transform_nflverse_to_player_stats_weekly(
             'rec_yd': source_row.get('receiving_yards'),
             'rec_td': source_row.get('receiving_tds'),
             'fumbles_lost': fumbles_lost,
-            'return_yd': None,
+            'return_yd': return_yd,
+            # nflverse only has special_teams_tds, which also counts blocked-kick/fumble TDs on
+            # special teams — not the same thing as a return TD, so left blank rather than guessed.
             'return_td': None,
             'source': source_name,
             'pulled_at': pulled_at,
         })
     return pd.DataFrame(rows)
+
+
+def _number_or_zero(value) -> float:
+    return 0.0 if is_missing_value(value) else float(value)
+
+
+def _first_present(source_row: pd.Series, candidate_cols: tuple):
+    """The first of candidate_cols the row actually carries (the column-name vintage it came from)."""
+    for col in candidate_cols:
+        if col in source_row.index:
+            return source_row[col]
+    return None
 
 
 def transform_espn_injuries_to_injury_log(
@@ -440,6 +470,203 @@ def transform_espn_projections_to_official_model(
             base['proj_fantasy_pts_published'] = source_row.get('projected_total_points')
             base['quality'] = 'ESPN_LIVE_API'
         rows.append(base)
+    return pd.DataFrame(rows)
+
+
+def _espn_week_extra_stat_key_map() -> dict:
+    """get_week_extra_stat_columns() name -> the ESPN stat name(s) summed into it."""
+    return {
+        'kick_return_yd': ('kickoffReturnYards',), 'kick_return_td': ('kickoffReturnTouchdowns',),
+        'punt_return_yd': ('puntReturnYards',), 'punt_return_td': ('puntReturnTouchdowns',),
+        'two_pt_conv': ('passing2PtConversions', 'rushing2PtConversions', 'receiving2PtConversions'),
+        'fg_made_0_39': ('madeFieldGoalsFromUnder40',), 'fg_made_40_49': ('madeFieldGoalsFrom40To49',),
+        'fg_made_50_plus': ('madeFieldGoalsFrom50Plus',), 'fg_missed': ('missedFieldGoals',),
+        'pat_made': ('madeExtraPoints',), 'pat_missed': ('missedExtraPoints',),
+        'dst_points_allowed': ('defensivePointsAllowed',), 'dst_yards_allowed': ('defensiveYardsAllowed',),
+        'dst_sacks': ('defensiveSacks',), 'dst_int': ('defensiveInterceptions',), 'dst_fumble_rec': ('defensiveFumbles',),
+        'dst_td': ('interceptionReturnTouchdowns', 'fumbleReturnTouchdowns', 'defensiveBlockedKickForTouchdowns'),
+        'dst_safety': ('defensiveSafeties',), 'dst_blocked_kicks': ('defensiveBlockedKicks',),
+    }
+
+
+def _sum_present(named_stats: dict, keys: tuple):
+    """Sum of whichever keys the stat line carries; None when it carries none of them (ESPN omits
+    a zero stat entirely, so absent means 'nothing recorded', not an error)."""
+    values = [float(named_stats[key]) for key in keys if key in named_stats and not is_missing_value(named_stats[key])]
+    return sum(values) if values else None
+
+
+def espn_stat_ids_to_names(stats_by_id: dict) -> dict:
+    """{statId: value} -> {ESPN stat name: value} (espn_api's PLAYER_STATS_MAP; an id it has no
+    name for keeps its numeric string) — the shape support_kicker_model/support_week_dst_model read."""
+    return {PLAYER_STATS_MAP.get(int(stat_id), str(stat_id)): value for stat_id, value in stats_by_id.items()}
+
+
+def espn_stat_line_to_metrics(stats_by_id: dict, prefix: str) -> dict:
+    """One ESPN {statId: value} line -> the canonical 16 metrics plus get_week_extra_stat_columns(),
+    each named prefix + metric ('' for actuals, 'proj_' for projections)."""
+    named = espn_stat_ids_to_names(stats_by_id)
+    metrics = {}
+    for metric, espn_key in _espn_stat_metric_key_map().items():
+        metrics[f'{prefix}{metric}'] = named.get(espn_key)
+    # Same combined kickoff+punt handling as every other ESPN transform in this module.
+    metrics[f'{prefix}return_yd'] = _sum_present(named, ('kickoffReturnYards', 'puntReturnYards'))
+    metrics[f'{prefix}return_td'] = _sum_present(named, ('kickoffReturnTouchdowns', 'puntReturnTouchdowns'))
+    for extra, keys in _espn_week_extra_stat_key_map().items():
+        metrics[f'{prefix}{extra}'] = _sum_present(named, keys)
+    return metrics
+
+
+def _parse_utc(timestamp: str) -> datetime:
+    return datetime.strptime(timestamp, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+
+
+def compute_game_state(kickoff_utc, stats_official: bool, now_utc: str, final_after_hours: float = 4.0) -> str:
+    """not_started / in_progress / final / no_game (bye, or a player without an NFL team). ESPN's
+    statsOfficial flag can lag by days, so a game is also treated as final once final_after_hours
+    have passed since kickoff — any later stat correction still reaches week_stats_log."""
+    if is_missing_value(kickoff_utc) or not kickoff_utc:
+        return 'no_game'
+    kickoff = _parse_utc(kickoff_utc)
+    now = _parse_utc(now_utc)
+    if now < kickoff:
+        return 'not_started'
+    if stats_official or now >= kickoff + timedelta(hours=final_after_hours):
+        return 'final'
+    return 'in_progress'
+
+
+def _week_pool_identity(source_row: pd.Series, pulled_at: str) -> dict:
+    row = {col: source_row.get(col) for col in get_espn_week_identity_columns() if col != 'game_state'}
+    row['game_state'] = compute_game_state(source_row.get('kickoff_utc'), bool(source_row.get('stats_official')), pulled_at)
+    return row
+
+
+def transform_espn_week_pool_to_stats(raw_pool: pd.DataFrame, source_name: str, pulled_at: str) -> pd.DataFrame:
+    """support_sources.fetch_espn_week_player_pool -> 1_stats_espn_global_w_<week>.xlsx/
+    week_stats_current rows: only players with an actual stat line this week."""
+    rows = []
+    for _, source_row in raw_pool.iterrows():
+        stats = source_row.get('actual_stats')
+        if not isinstance(stats, dict) or not stats:
+            continue
+        row = _week_pool_identity(source_row, pulled_at)
+        row.update(espn_stat_line_to_metrics(stats, prefix=''))
+        row['raw_stats_json'] = json.dumps(stats, sort_keys=True)
+        row.update({'source_data_as_of': pulled_at[:10], 'pulled_at': pulled_at, 'source': source_name})
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def transform_espn_week_pool_to_proj(raw_pool: pd.DataFrame, source_name: str, pulled_at: str) -> pd.DataFrame:
+    """support_sources.fetch_espn_week_player_pool -> 2_proj_espn_global_w_<week>.xlsx/
+    pool_proj_current rows: only players ESPN projects for this week."""
+    rows = []
+    for _, source_row in raw_pool.iterrows():
+        stats = source_row.get('proj_stats')
+        if not isinstance(stats, dict) or not stats:
+            continue
+        row = _week_pool_identity(source_row, pulled_at)
+        row.update(espn_stat_line_to_metrics(stats, prefix='proj_'))
+        proj_pts = source_row.get('proj_pts')
+        row['proj_fantasy_pts_published'] = None if is_missing_value(proj_pts) else round(float(proj_pts), 2)
+        row['raw_proj_json'] = json.dumps(stats, sort_keys=True)
+        row.update({'source_data_as_of': pulled_at[:10], 'pulled_at': pulled_at, 'source': source_name})
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def transform_espn_week_pool_to_actual_score(raw_pool: pd.DataFrame, source_name: str, pulled_at: str) -> pd.DataFrame:
+    """support_sources.fetch_espn_week_player_pool -> 4_scoring_external_league_w_<week>.xlsx/
+    week_actual_current rows: ESPN's own league-scored actual total per player with stats."""
+    rows = []
+    for _, source_row in raw_pool.iterrows():
+        actual_pts = source_row.get('actual_pts')
+        if is_missing_value(actual_pts) or not isinstance(source_row.get('actual_stats'), dict):
+            continue
+        identity = _week_pool_identity(source_row, pulled_at)
+        rows.append({
+            'player_id': identity['player_id'], 'player_name': identity['player_name'], 'pos': identity['pos'],
+            'nfl_team': identity['nfl_team'], 'fantasy_team': identity['fantasy_team'], 'week': identity['week'],
+            'game_state': identity['game_state'], 'espn_actual_pts': round(float(actual_pts), 2),
+            'source_data_as_of': pulled_at[:10], 'pulled_at': pulled_at, 'source': source_name,
+        })
+    return pd.DataFrame(rows)
+
+
+def add_log_ids(rows: pd.DataFrame, start_log_id: int) -> pd.DataFrame:
+    """Any *_current-shaped rows -> the matching *_log shape (log_id prepended)."""
+    if len(rows) == 0:
+        return rows
+    logged = rows.copy()
+    logged.insert(0, 'log_id', range(start_log_id, start_log_id + len(logged)))
+    return logged
+
+
+def transform_espn_week_lineups_to_starters(raw_lineups: pd.DataFrame, pulled_at: str) -> pd.DataFrame:
+    """support_sources.fetch_espn_week_lineups -> 5_roster_espn_league_y.xlsx/starters_by_week rows."""
+    if len(raw_lineups) == 0:
+        return raw_lineups
+    rows = raw_lineups.copy()
+    rows['is_starter'] = [slot not in ('BE', 'IR') for slot in rows['slot']]
+    rows['pulled_at'] = pulled_at
+    return rows.reindex(columns=get_workbook_schema('5_roster_espn_league_y')['starters_by_week']['columns'])
+
+
+def transform_espn_matchups_to_schedule(raw_matchups: pd.DataFrame, pulled_at: str) -> pd.DataFrame:
+    """support_sources.fetch_espn_matchup_schedule -> 5_roster_espn_league_y.xlsx/matchup_schedule rows."""
+    if len(raw_matchups) == 0:
+        return raw_matchups
+    rows = raw_matchups.copy()
+    rows['pulled_at'] = pulled_at
+    return rows.reindex(columns=get_workbook_schema('5_roster_espn_league_y')['matchup_schedule']['columns'])
+
+
+def _normalize_espn_id(value):
+    if is_missing_value(value) or value in ('', 'NA'):
+        return None
+    return str(value).split('.')[0]
+
+
+def transform_nflverse_to_player_usage_weekly(
+    raw_stats: pd.DataFrame, snap_counts: pd.DataFrame, nflverse_players: pd.DataFrame,
+    player_index: pd.DataFrame, source_name: str, pulled_at: str,
+) -> pd.DataFrame:
+    """nflverse weekly offense stats + snap counts -> player_usage_weekly. player_id comes from
+    nflverse's own players.csv (gsis_id -> espn_id) first; only rows that crosswalk can't map go
+    through the name/team resolver. Snap counts are keyed by PFR id, bridged the same way."""
+    espn_by_gsis = {row['gsis_id']: _normalize_espn_id(row['espn_id']) for _, row in nflverse_players.iterrows() if not is_missing_value(row['gsis_id'])}
+    gsis_by_pfr = {row['pfr_id']: row['gsis_id'] for _, row in nflverse_players.iterrows() if not is_missing_value(row['pfr_id'])}
+    snaps = snap_counts.copy()
+    snaps['gsis_id'] = snaps['pfr_player_id'].map(gsis_by_pfr)
+    snaps = snaps.dropna(subset=['gsis_id']).drop_duplicates(subset=['gsis_id', 'week']).set_index(['gsis_id', 'week'])
+
+    team_col = 'team' if 'team' in raw_stats.columns else 'recent_team'
+    stats = raw_stats.reset_index(drop=True)
+    stats['espn_id'] = stats['player_id'].map(espn_by_gsis)
+    unmatched = stats[stats['espn_id'].isna()]
+    if len(unmatched) > 0:
+        resolved = resolve_player_ids(unmatched, player_index, name_col='player_display_name', team_col=team_col)
+        stats.loc[unmatched.index, 'espn_id'] = resolved['player_id'].values
+
+    rows = []
+    for _, source_row in stats.iterrows():
+        week = int(source_row['week'])
+        snap_key = (source_row['player_id'], week)
+        snap = snaps.loc[snap_key] if snap_key in snaps.index else None
+        rows.append({
+            'player_id': source_row['espn_id'], 'gsis_id': source_row['player_id'],
+            'player_name': source_row['player_display_name'], 'pos': source_row['position'], 'team': source_row[team_col],
+            'season': int(source_row['season']), 'week': week,
+            'offense_snaps': snap['offense_snaps'] if snap is not None else None,
+            'offense_pct': snap['offense_pct'] if snap is not None else None,
+            'st_snaps': snap['st_snaps'] if snap is not None else None,
+            'st_pct': snap['st_pct'] if snap is not None else None,
+            'carries': source_row.get('carries'), 'targets': source_row.get('targets'),
+            'target_share': source_row.get('target_share'), 'air_yards_share': source_row.get('air_yards_share'),
+            'wopr': source_row.get('wopr'), 'receiving_air_yards': source_row.get('receiving_air_yards'),
+            'source': source_name, 'pulled_at': pulled_at,
+        })
     return pd.DataFrame(rows)
 
 

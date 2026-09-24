@@ -9,7 +9,7 @@ from support_schema import get_all_workbook_names, get_stat_metric_columns, get_
 # The five period-scoped workbook families are intentionally absent from get_all_workbook_names()
 # (each is split one workbook per season/week, created on demand — see support_schema.py's own
 # docstring), so they're checked explicitly here too.
-PERIOD_SCOPED_KEYS = ['stats_nflverse_year', 'proj_espn_week', 'scoring_calc_week', 'scoring_external_week', 'roster_espn_draft']
+PERIOD_SCOPED_KEYS = ['stats_nflverse_year', 'stats_espn_week', 'proj_espn_week', 'scoring_calc_week', 'scoring_external_week', 'roster_espn_draft']
 ALL_SCHEMA_KEYS = get_all_workbook_names() + PERIOD_SCOPED_KEYS
 
 
@@ -50,6 +50,15 @@ class CanonicalMetricOrderTests(unittest.TestCase):
         prefixed_set = set(prefixed)
         metrics_in_columns = [c for c in columns if c in prefixed_set]
         self.assertEqual(metrics_in_columns, prefixed)
+
+    def test_weekly_whole_pool_tables_use_canonical_metric_order(self):
+        stats_columns = get_workbook_schema('stats_espn_week')['week_stats_current']['columns']
+        metric_set = set(get_stat_metric_columns())
+        self.assertEqual([c for c in stats_columns if c in metric_set], get_stat_metric_columns())
+
+        proj_columns = get_workbook_schema('proj_espn_week')['pool_proj_current']['columns']
+        prefixed = [f'proj_{metric}' for metric in get_stat_metric_columns()]
+        self.assertEqual([c for c in proj_columns if c in set(prefixed)], prefixed)
 
 
 if __name__ == '__main__':

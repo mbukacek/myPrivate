@@ -10,9 +10,10 @@ from pathlib import Path
 import openpyxl
 import pandas as pd
 
+from support_schema import get_workbook_schema
 from support_workbook_io import (
     append_rows, append_rows_if_changed, create_workbook, ensure_tabs_exist, latest_rows_by_key,
-    next_log_id, read_tab, replace_snapshot, upsert_snapshot,
+    next_log_id, read_tab, replace_snapshot, upsert_snapshot, write_current_and_changelog,
 )
 
 
@@ -136,6 +137,109 @@ class WorkbookRoundtripTests(unittest.TestCase):
         wb = openpyxl.load_workbook(self.path)
         self.assertEqual(wb['injury_log'].auto_filter.ref, 'A1:J2')  # header + 1 data row
         wb.close()
+
+
+class OutdatedHeaderTests(unittest.TestCase):
+    """Regression (found 2026-09-14, live): 4_scoring_calc_league_w_01.xlsx was created before
+    week_ctp_current gained 'week_return_pts'. Every later write laid rows out in the NEW schema
+    order under the file's OLD header row — so the 'week_ctp' header sat above the return points,
+    'quality' above the real week_ctp, and one trailing value had no header at all ('Unnamed: 12').
+    """
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.path = Path(self.tmp_dir.name) / 'week_ctp.xlsx'
+        create_workbook(self.path, 'scoring_calc_week')
+        self.columns = get_workbook_schema('scoring_calc_week')['week_ctp_current']['columns']
+        self.old_columns = [c for c in self.columns if c != 'week_return_pts']
+        wb = openpyxl.load_workbook(self.path)
+        sheet = wb['week_ctp_current']
+        sheet.delete_rows(1, sheet.max_row)
+        sheet.append(self.old_columns)
+        wb.save(self.path)
+        wb.close()
+
+    def tearDown(self):
+        self.tmp_dir.cleanup()
+
+    def _header(self) -> list:
+        wb = openpyxl.load_workbook(self.path)
+        header = [cell.value for cell in wb['week_ctp_current'][1] if cell.value is not None]
+        wb.close()
+        return header
+
+    def _row(self, player_id: str, week_ctp: float) -> dict:
+        return {
+            'player_id': player_id, 'player_name': 'KaVontae Turpin', 'pos': 'WR', 'team': 'CzechMate',
+            'nfl_team': 'DAL', 'week': 1, 'week_core': 1.0, 'week_fumble_pts': 0.0, 'week_return_pts': 12.0,
+            'week_ctp': week_ctp, 'quality': 'WEEK_CTP_CORE_ONLY', 'source_data_as_of': '2026-09-09', 'as_of_date': '2026-09-09',
+        }
+
+    def test_upsert_rewrites_an_outdated_header_so_values_land_under_their_own_names(self):
+        upsert_snapshot(self.path, 'scoring_calc_week', 'week_ctp_current', pd.DataFrame([self._row('1', 13.0)]), key_cols=['player_id'])
+
+        self.assertListEqual(self._header(), self.columns)
+        row = read_tab(self.path, 'week_ctp_current').iloc[0]
+        self.assertEqual(row['week_return_pts'], 12.0)
+        self.assertEqual(row['week_ctp'], 13.0)
+        self.assertEqual(row['quality'], 'WEEK_CTP_CORE_ONLY')
+
+    def test_append_remaps_existing_rows_by_their_old_header_names(self):
+        wb = openpyxl.load_workbook(self.path)
+        old_row = self._row('1', 13.0)
+        wb['week_ctp_current'].append([old_row[c] for c in self.old_columns])
+        wb.save(self.path)
+        wb.close()
+
+        append_rows(self.path, 'scoring_calc_week', 'week_ctp_current', pd.DataFrame([self._row('2', 20.0)]))
+
+        self.assertListEqual(self._header(), self.columns)
+        result = read_tab(self.path, 'week_ctp_current').set_index('player_id')
+        self.assertEqual(result.loc['1', 'week_ctp'], 13.0)  # old row kept its own values
+        self.assertTrue(pd.isna(result.loc['1', 'week_return_pts']))  # a column the old file never had
+        self.assertEqual(result.loc['2', 'week_return_pts'], 12.0)
+
+    def test_ensure_tabs_exist_aligns_an_outdated_header(self):
+        ensure_tabs_exist(self.path, 'scoring_calc_week')
+        self.assertListEqual(self._header(), self.columns)
+
+
+class WriteCurrentAndChangelogTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.path = Path(self.tmp_dir.name) / '1_stats_espn_global_w_01.xlsx'  # created by the call itself
+
+    def tearDown(self):
+        self.tmp_dir.cleanup()
+
+    def _write(self, raw_stats_json, pulled_at, is_final):
+        rows = pd.DataFrame([{
+            'player_id': '3918298', 'player_name': 'Josh Allen', 'game_state': 'final' if is_final else 'in_progress',
+            'raw_stats_json': raw_stats_json, 'pulled_at': pulled_at,
+        }])
+        return write_current_and_changelog(
+            self.path, 'stats_espn_week', 'week_stats_current', 'week_stats_log', rows,
+            key_cols=['player_id'], compare_cols=['raw_stats_json'],
+        )
+
+    def test_current_is_replaced_and_only_real_changes_are_logged(self):
+        self.assertEqual(self._write('{"3": 200.0}', '2026-09-13T19:00:00Z', False), (1, 1))
+        self.assertEqual(self._write('{"3": 200.0}', '2026-09-13T19:30:00Z', False), (1, 0))  # unchanged
+        self.assertEqual(self._write('{"3": 334.0}', '2026-09-14T08:00:00Z', True), (1, 1))  # stat moved
+
+        current = read_tab(self.path, 'week_stats_current')
+        log = read_tab(self.path, 'week_stats_log')
+        self.assertEqual(len(current), 1)
+        self.assertEqual(current.iloc[0]['game_state'], 'final')
+        self.assertListEqual(list(log['raw_stats_json']), ['{"3": 200.0}', '{"3": 334.0}'])
+
+    def test_numpy_scalars_are_written_as_plain_values(self):
+        rows = pd.DataFrame([{'team': 'CzechMate', 'week': 1, 'player_id': '1', 'is_starter': True}])
+        rows['is_starter'] = rows['is_starter'].astype(bool)  # numpy.bool_ under iterrows
+        path = Path(self.tmp_dir.name) / 'roster.xlsx'
+        create_workbook(path, '5_roster_espn_league_y')
+        replace_snapshot(path, '5_roster_espn_league_y', 'starters_by_week', rows)
+        self.assertEqual(read_tab(path, 'starters_by_week').iloc[0]['is_starter'], True)
 
 
 class LatestRowsByKeyTests(unittest.TestCase):
