@@ -1,7 +1,9 @@
 # Fantasy Football 2026 — Project Handover
 
 **Liga:** ESPN 725845 · 10 týmů · snake · 15 kol · non-PPR · 6pt passing TD · −1/sack · CzechMate = náš tým (draft slot 4)
-**Stav k tomuto dokumentu:** sezóna běží, week 1 odehrán (14. 9. 2026, bez MNF DEN@KC). Draft proběhl 6. 9. 2026. Aktivní systém je `season_tools/` (Python ETL) — draft-day Excel toolchain je hotový a zamrzlý. Od 14. 9. existuje týdenní vrstva realita vs. odhad a týdenní review (§8b); week 1 je zkušební.
+**Stav k tomuto dokumentu:** sezóna běží, week 3 odehrán (29. 9. 2026). Draft proběhl 6. 9. 2026. Aktivní systém je `season_tools/` (Python ETL) — draft-day Excel toolchain je hotový a zamrzlý. Od 14. 9. existuje týdenní vrstva realita vs. odhad a týdenní review (§8b).
+**Jak co spustit:** `season_tools/manual.txt` — kompletní seznam příkazů (týdenní rutina, měsíční/příležitostné, jednotlivé kroky refreshe), s popisem/zdrojem/cílem pro každý skript. Tenhle dokument (FANTASY.md) je metodika a proč; manual.txt je jak.
+**Pojmenování reportů (2026-09-29):** analytické reporty mají prefix `A_` (odlišuje je od syrových číslovaných ETL workbooků 1_/2_/3_/4_/5_); týdenní z nich mají navíc `_w_NN` a přes týdny se NEPŘEPISUJÍ — starší týdny uživatel ručně přesouvá do `archive_season_2026/` (pro budoucí hledání: soubor ze starého týdne tam může být, ne jen v kořeni).
 **Účel dokumentu:** nahrazuje `FANTASY_2026_LIVE_DRAFT_v2.1.md`, `FANTASY_2026_SEASON_HANDOVER.md` a `SEASON_TOOLS_HANDOVER.md` jedním průběžně platným vstupním bodem. Ty tři soubory jsou přesunuté do `archive_dev_history/` pro detail na úrovni vzorců/kódu, který sem záměrně nešel celý.
 
 ---
@@ -80,7 +82,7 @@ Konvence názvů (zavedena 2026-09-09): `{level}_{level_word}_{zdroj}_{scope}_{f
 | `5_roster_espn_league_y.xlsx` | aktuální rostery/waivery naší ligy + `starters_by_week` (sestava + lavička po týdnech) + `matchup_schedule` (celý rozpis a skóre) | ESPN |
 | `5_roster_espn_league_y_<season>.xlsx` | archiv draftu (schéma hotové, zatím neplněno) | — |
 
-**Mimo konvenci (záměrně):** `team_projection_check.xlsx`, `player_scoring_analysis.xlsx`, `waiver_candidates.xlsx`, `week_review_w_<NN>.xlsx` (+ vstup `week_review_notes_w_<NN>.csv`), `free_agent_analysis_w_<NN>.xlsx` (+ `free_agent_notes_w_<NN>.csv`) — analytické reporty (viz §9), ne datové sklady jedné úrovně. Draft toolchain (`fantasy_2026_v2.1_sources/`, `fantasy_2026_live_draft_v2.2_FINAL.xlsx`) je mimo tuto konvenci úplně (§3).
+**Mimo konvenci (záměrně):** `A_team_projection_check.xlsx`, `A_player_scoring_analysis.xlsx`, `A_waiver_candidates.xlsx`, `A_week_review_w_<NN>.xlsx` (+ vstup `week_review_notes_w_<NN>.csv`), `A_free_agent_analysis_w_<NN>.xlsx` (+ `free_agent_notes_w_<NN>.csv`), `A_scoring_prediction_w_<NN>.xlsx`, `A_scoring_analysis_w_<NN>.xlsx`, `A_week_focus_w_<NN>.xlsx` — analytické reporty (viz §9, §11 v manual.txt), ne datové sklady jedné úrovně; prefix `A_` je sjednocený 2026-09-29. Draft toolchain (`fantasy_2026_v2.1_sources/`, `fantasy_2026_live_draft_v2.2_FINAL.xlsx`) je mimo tuto konvenci úplně (§3). `1_nfl_rosters_2026.xlsx` (jersey čísla + bio z nflverse `players.csv`, `run_fetch_nfl_rosters.py`) je taky mimo konvenci — manuální, gitignored, bez historie/changelogu, nikdy nevolá `run_refresh_all.py`.
 
 ---
 
@@ -171,6 +173,7 @@ Listy: **Teams** (výsledek, sestava skutečnost vs. odhad ESPN a naše CTP, nej
 5. `global_generic_models` (level 4 external, potřebuje placený FantasyPros/Yahoo klíč, nedodán).
 6. Draft archiv (`5_roster_espn_league_y_2026.xlsx`) — schéma hotové, nikdy nenaplněno.
 7. Vyčistit historické duplicity v `injury_log` a osiřelé `TAIL_ESTIMATE` řádky v `ctp_our_league` (1 zbývá po Jaguars fixu — jiný hráč, nízká priorita).
+8. `3_news_espn_global_y.xlsx` má 3 trvale prázdné taby (zjištěno 2026-09-29): `transactions_log` je mrtvý duplikát — skutečná data jsou v `5_roster_espn_league_y.xlsx/roster_history_log` (`run_fetch_transactions.py` tam zapisuje, ne sem); `depth_charts_current` a `watchlist_notes` jsou zapomenutý backlog — schéma existuje, žádný `run_*.py` je nikdy nezapisuje. Buď dostavět, nebo smazat ze schématu.
 
 **Nízká priorita:**
 8. `web_benchmark_current` tab (dormant, kód zachovaný pro budoucí alternativní cestu — duplicitní s `espn_live` polem).

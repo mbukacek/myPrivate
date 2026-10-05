@@ -298,6 +298,44 @@ def transform_week_box_score_to_proj_log(raw_week_scores: pd.DataFrame, week: in
     return current_shape
 
 
+def transform_espn_week_market_lines_to_current(raw_lines: pd.DataFrame, source_name: str, pulled_at: str) -> pd.DataFrame:
+    """support_sources.parse_espn_week_market_lines's raw per-team rows -> 2_proj_espn_global_w_
+    <week>.xlsx/market_lines_current or market_lines_log rows (the write primitive reindexes to
+    the schema's column order, so this just adds the three provenance columns every source tab
+    carries).
+
+    This is a genuinely INDEPENDENT projection source from everything else in this file:
+    implied_team_points comes from a sportsbook's market price (over/under + spread), not from
+    ESPN's own player-level projection engine at all — useful as a cross-check on pool_proj_
+    current's own implied team total (sum each team's proj_pass_td + proj_rush_td, times 6, plus
+    kicker FG/PAT — NOT proj_rec_td too, that would double-count the same TD the passer's
+    proj_pass_td already credits). Validated 2026-09-24 in a live CzechMate session: DAL's
+    player-projections summed to 24.14, this source's market-implied number was 24.5 — a 0.36pt
+    gap, i.e. ESPN's per-player projections and the market broadly agree at the team level.
+    """
+    if len(raw_lines) == 0:
+        return raw_lines
+    rows = raw_lines.copy()
+    rows['source_data_as_of'] = pulled_at[:10]
+    rows['pulled_at'] = pulled_at
+    rows['source'] = source_name
+    return rows.reindex(columns=get_workbook_schema('proj_espn_week')['market_lines_current']['columns'])
+
+
+def transform_espn_player_card_news_to_current(raw_news: pd.DataFrame, week: int, source_name: str, pulled_at: str) -> pd.DataFrame:
+    """support_sources.fetch_espn_player_card_news's raw per-player rows (already concatenated
+    across every player the caller fetched) -> 3_news_espn_global_w_<week>.xlsx/
+    player_news_current or player_news_log rows."""
+    if len(raw_news) == 0:
+        return raw_news
+    rows = raw_news.copy()
+    rows['week'] = week
+    rows['source_data_as_of'] = pulled_at[:10]
+    rows['pulled_at'] = pulled_at
+    rows['source'] = source_name
+    return rows.reindex(columns=get_workbook_schema('news_espn_week')['player_news_current']['columns'])
+
+
 def transform_week_score_to_current(raw_week_scores: pd.DataFrame, week: int, source_name: str, pulled_at: str) -> pd.DataFrame:
     """support_sources.fetch_espn_league_scored_week_projection -> week_score_current rows.
 

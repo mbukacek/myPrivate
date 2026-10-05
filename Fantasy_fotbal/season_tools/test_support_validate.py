@@ -30,18 +30,18 @@ class CheckSchemaTests(unittest.TestCase):
 class CheckDuplicatePrimaryKeyTests(unittest.TestCase):
     def test_duplicate_key_is_caught(self):
         df = pd.DataFrame([
-            {'team': 'BUF', 'pos': 'QB', 'depth_rank': 1, 'player_id': '1', 'player_name': 'A', 'as_of_date': 'x', 'source': 'y'},
-            {'team': 'BUF', 'pos': 'QB', 'depth_rank': 1, 'player_id': '2', 'player_name': 'B', 'as_of_date': 'x', 'source': 'y'},
+            {'team': 'BUF', 'week': 1, 'player_id': '1', 'player_name': 'A'},
+            {'team': 'BUF', 'week': 1, 'player_id': '1', 'player_name': 'B'},
         ])
-        findings = check_duplicate_primary_key(df, '3_news_espn_global_y', 'depth_charts_current')
+        findings = check_duplicate_primary_key(df, '5_roster_espn_league_y', 'starters_by_week')
         self.assertTrue(any(f['check'] == 'duplicate_primary_key' for f in findings))
 
     def test_unique_keys_produce_no_findings(self):
         df = pd.DataFrame([
-            {'team': 'BUF', 'pos': 'QB', 'depth_rank': 1, 'player_id': '1', 'player_name': 'A', 'as_of_date': 'x', 'source': 'y'},
-            {'team': 'BUF', 'pos': 'QB', 'depth_rank': 2, 'player_id': '2', 'player_name': 'B', 'as_of_date': 'x', 'source': 'y'},
+            {'team': 'BUF', 'week': 1, 'player_id': '1', 'player_name': 'A'},
+            {'team': 'BUF', 'week': 1, 'player_id': '2', 'player_name': 'B'},
         ])
-        findings = check_duplicate_primary_key(df, '3_news_espn_global_y', 'depth_charts_current')
+        findings = check_duplicate_primary_key(df, '5_roster_espn_league_y', 'starters_by_week')
         self.assertEqual(findings, [])
 
 

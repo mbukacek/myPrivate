@@ -23,7 +23,7 @@ from support_workbook_io import apply_autofilter, ensure_tabs_exist, read_tab
 
 
 def get_wide_text_columns() -> tuple:
-    return ('auto_summary', 'claude_note', 'rule', 'verdict', 'history', 'value')
+    return ('auto_summary', 'claude_note', 'rule', 'verdict', 'history', 'value', 'role_note', 'focus_note')
 
 
 def get_wide_table_threshold() -> int:

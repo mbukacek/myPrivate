@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 import requests
+from bs4 import BeautifulSoup
 from espn_api.football import League
 from espn_api.football.box_player import BoxPlayer
 from espn_api.football.constant import POSITION_MAP, PRO_TEAM_MAP, SETTINGS_SCORING_FORMAT_MAP
@@ -28,6 +29,8 @@ NFLVERSE_SNAP_COUNTS_URL_TEMPLATE = 'https://github.com/nflverse/nflverse-data/r
 NFLVERSE_PLAYERS_URL = 'https://github.com/nflverse/nflverse-data/releases/download/players/players.csv'
 NFLVERSE_SCHEDULES_URL = 'https://github.com/nflverse/nflverse-data/releases/download/schedules/games.csv'
 ESPN_INJURIES_URL = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/injuries'
+ESPN_SCOREBOARD_URL = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard'
+ESPN_PLAYER_CARD_URL_TEMPLATE = 'https://www.espn.com/nfl/player/_/id/{player_id}'
 OFFENSE_POSITIONS = ('QB', 'RB', 'WR', 'TE')
 # D/ST and K have no per-play stat lines in nflverse/Sleeper, so those two stay OFFENSE_POSITIONS-
 # filtered; the ESPN player-pool crosswalk needs the wider set since D/ST and K do need a
@@ -503,6 +506,125 @@ def _matchup_side_score(side: dict, decided: bool):
     if decided:
         return round(side.get('totalPoints') or 0.0, 2)
     return None
+
+
+def fetch_espn_team_jersey_numbers(league_id: int, season: int, swid: str, espn_s2: str, team_name: str) -> dict:
+    """Jersey numbers for one fantasy team's current roster ({player_id (str): jersey (str or
+    None)}) — display-only enrichment for run_analyze_week_focus.py, not part of the core ETL
+    data taxonomy (no schema entry, nothing persisted): a jersey number is trivia for a report
+    header, not something any downstream computation needs, so it isn't worth a dedicated
+    workbook tab. player.jersey comes straight off espn_api's Player object."""
+    league = League(league_id=league_id, year=season, espn_s2=espn_s2, swid=swid)
+    team = next((t for t in league.teams if t.team_name == team_name), None)
+    if team is None:
+        return {}
+    # espn_api's Player.jersey is an empty list (not a string, not None) when the underlying
+    # kona_player_info response doesn't carry a jersey number for that player — confirmed live
+    # 2026-09-24, every CzechMate player came back []. Normalize that (and any other non-string)
+    # to None rather than writing a raw [] into an Excel cell, which openpyxl rejects outright.
+    result = {}
+    for player in team.roster:
+        jersey = getattr(player, 'jersey', None)
+        result[str(player.playerId)] = jersey if isinstance(jersey, str) and jersey else None
+    return result
+
+
+def fetch_espn_week_market_lines(season: int, week: int) -> pd.DataFrame:
+    """Every NFL team's point-spread/total betting line for one week, straight from ESPN's public
+    (no-auth) scoreboard — no fantasy-league credentials needed at all, unlike every other fetch
+    in this module. ESPN embeds a sportsbook's odds (DraftKings, confirmed live 2026-09-24)
+    directly inside each game's competition object, so this is simultaneously "from ESPN" and a
+    genuine market/sportsbook signal, independent of ESPN's own fantasy projection engine — see
+    support_transform.transform_espn_week_market_lines_to_current's docstring for the validation
+    that motivated adding this source. One row per NFL team per game.
+    """
+    response = requests.get(ESPN_SCOREBOARD_URL, params={'week': week, 'seasontype': 2, 'year': season}, timeout=30)
+    response.raise_for_status()
+    return parse_espn_week_market_lines(response.json().get('events', []), week)
+
+
+def parse_espn_week_market_lines(events: list, week: int) -> pd.DataFrame:
+    """Raw ESPN scoreboard 'events' -> one row per NFL team per game (see
+    fetch_espn_week_market_lines). Reads each side's own SIGNED spread straight off
+    pointSpread.{home,away}.close.line (negative = favorite) rather than the top-level
+    'spread'/'details' fields, which are phrased relative to whichever side happens to be
+    favored and would need re-deriving the sign per game to turn into a per-team number.
+    implied_team_points = over_under/2 - team_spread/2 (standard spread+total -> team-total
+    conversion; confirmed 2026-09-24 against DAL: spread +3.5, O/U 52.5 -> 24.5, matching the
+    live ESPN page). A game with no odds posted yet still gets both team rows, with
+    team_spread/over_under/implied_team_points left None — same "row exists, fields blank"
+    convention as game_state='no_game' elsewhere, rather than silently dropping that team for
+    the week.
+    """
+    rows = []
+    for event in events:
+        competition = (event.get('competitions') or [{}])[0]
+        competitors = competition.get('competitors') or []
+        odds_list = competition.get('odds') or []
+        odds = odds_list[0] if odds_list else {}
+        provider = (odds.get('provider') or {}).get('name')
+        over_under = odds.get('overUnder')
+        point_spread = odds.get('pointSpread') or {}
+        for competitor in competitors:
+            home_away = competitor.get('homeAway')
+            opponent = next((c for c in competitors if c is not competitor), {})
+            side_line = (point_spread.get(home_away) or {}).get('close', {}).get('line')
+            team_spread = float(side_line) if side_line not in (None, '') else None
+            implied_team_points = None
+            if team_spread is not None and over_under is not None:
+                implied_team_points = round(over_under / 2 - team_spread / 2, 2)
+            rows.append({
+                'nfl_team': (competitor.get('team') or {}).get('abbreviation'),
+                'week': week,
+                'opponent': (opponent.get('team') or {}).get('abbreviation'),
+                'home_away': home_away,
+                'kickoff_utc': competition.get('date'),
+                'provider': provider,
+                'team_spread': team_spread,
+                'over_under': over_under,
+                'implied_team_points': implied_team_points,
+            })
+    return pd.DataFrame(rows)
+
+
+def fetch_espn_player_card_news(player_id: str, player_name: str) -> pd.DataFrame:
+    """One player's ESPN player-card fantasy blurbs (News / Spin / ESPN Fantasy Projection,
+    whichever the page currently has) — confirmed live 2026-09-29 that this content is
+    server-rendered HTML (plain requests gets it, no browser/JS needed), under
+    <p class="FantasyNews__item">...<b class="FantasyNews__label">CATEGORY</b>: <span>TEXT</span>
+    </p>. The trailing name slug in the URL is cosmetic (ESPN resolves the page by id alone), so a
+    bare id-only URL works for any player.
+    """
+    url = ESPN_PLAYER_CARD_URL_TEMPLATE.format(player_id=player_id)
+    response = requests.get(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}, timeout=20)
+    response.raise_for_status()
+    return parse_espn_player_card_news(response.text, str(player_id), player_name)
+
+
+def parse_espn_player_card_news(html: str, player_id: str, player_name: str) -> pd.DataFrame:
+    """Raw player-card HTML -> one row per blurb category present (see
+    fetch_espn_player_card_news). A page with none of these blocks (bye week, no recent activity)
+    comes back as an empty (but valid) DataFrame, not an error.
+
+    The 'News' item (only that one, confirmed live 2026-09-29) carries TWO <span> children — a
+    relative timestamp (class FantasyNews__relDate, e.g. '11 hours ago') before the real text
+    (class FantasyNews__content) — so this prefers .FantasyNews__content when present and falls
+    back to the last <span> otherwise (Spin/Projection items only ever have the one, untagged)."""
+    soup = BeautifulSoup(html, 'html.parser')
+    rows = []
+    for item in soup.select('p.FantasyNews__item'):
+        label = item.select_one('b.FantasyNews__label')
+        span = item.select_one('span.FantasyNews__content')
+        if span is None:
+            spans = item.select('span')
+            span = spans[-1] if spans else None
+        if label is None or span is None:
+            continue
+        category = label.get_text(strip=True).rstrip(':').strip()
+        text = span.get_text(strip=True)
+        if category and text:
+            rows.append({'player_id': player_id, 'player_name': player_name, 'category': category, 'text': text})
+    return pd.DataFrame(rows, columns=['player_id', 'player_name', 'category', 'text'])
 
 
 def fetch_nflverse_player_stats(season: int) -> pd.DataFrame:

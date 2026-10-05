@@ -66,7 +66,7 @@ from support_workbook_io import apply_autofilter, workbook_path
 from support_workbook_io import read_tab as read_core_tab
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-OUT_PATH = BASE_DIR / 'team_projection_check.xlsx'
+OUT_PATH = BASE_DIR / 'A_team_projection_check.xlsx'
 BENCH_SLOTS = ('BE', 'IR')
 SHEET_COLUMNS = [
     'player_id', 'player_name', 'pos', 'roster_slot',

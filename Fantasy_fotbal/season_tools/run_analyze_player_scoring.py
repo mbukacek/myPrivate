@@ -59,7 +59,7 @@ from support_workbook_io import apply_autofilter, read_tab, workbook_path
 GENERAL_SCORER_BY_SOURCE = {ENGINE_JSON_SOURCE_NAME: score_general_ppr, ESPN_LIVE_SOURCE_NAME: score_general_non_ppr}
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-OUT_PATH = BASE_DIR / 'player_scoring_analysis.xlsx'
+OUT_PATH = BASE_DIR / 'A_player_scoring_analysis.xlsx'
 BENCH_SLOTS = ('BE', 'IR')
 WEEK = 1  # 4_scoring_calc_league_w_01.xlsx / 4_scoring_external_league_w_01.xlsx are the only week on disk so far
 

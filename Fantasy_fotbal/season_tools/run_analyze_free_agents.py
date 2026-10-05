@@ -257,7 +257,7 @@ def run(requested_week: int | None, top_n: int) -> None:
     overview += [('Poznámka', note) for note in notes[notes['scope'] == 'summary']['note']]
     overview_df = pd.DataFrame([{'item': item, 'value': value} for item, value in overview])
 
-    out_path = BASE_DIR / f'free_agent_analysis_w_{week:02d}.xlsx'
+    out_path = BASE_DIR / f'A_free_agent_analysis_w_{week:02d}.xlsx'
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
     write_report_sheet(wb, 'Přehled', overview_df, freeze='A2')

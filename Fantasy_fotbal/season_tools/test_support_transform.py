@@ -21,6 +21,8 @@ from support_transform import (
     transform_espn_projections_to_official_model,
     transform_espn_scoring_settings_to_rules,
     transform_espn_scoring_settings_to_rules_log,
+    transform_espn_player_card_news_to_current,
+    transform_espn_week_market_lines_to_current,
     transform_nflverse_kicking_to_hard_stats,
     transform_nflverse_to_player_stats_weekly,
     transform_projections_to_external_general,
@@ -149,6 +151,49 @@ class TransformEspnWeekPoolTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result.iloc[0]['espn_actual_pts'], 42.5)
         self.assertEqual(result.iloc[0]['log_id'], 7)
+
+
+class TransformEspnWeekMarketLinesTests(unittest.TestCase):
+    def test_adds_provenance_and_keeps_schema_column_order(self):
+        raw = pd.DataFrame([
+            {'nfl_team': 'DAL', 'week': 3, 'opponent': 'BAL', 'home_away': 'home', 'kickoff_utc': '2026-09-27T20:25Z',
+             'provider': 'DraftKings', 'team_spread': 3.5, 'over_under': 52.5, 'implied_team_points': 24.5},
+            {'nfl_team': 'BAL', 'week': 3, 'opponent': 'DAL', 'home_away': 'away', 'kickoff_utc': '2026-09-27T20:25Z',
+             'provider': 'DraftKings', 'team_spread': -3.5, 'over_under': 52.5, 'implied_team_points': 28.0},
+        ])
+
+        result = transform_espn_week_market_lines_to_current(raw, 'ESPN test', '2026-09-24T15:00:00Z')
+
+        self.assertListEqual(list(result.columns), get_workbook_schema('proj_espn_week')['market_lines_current']['columns'])
+        by_team = result.set_index('nfl_team')
+        self.assertEqual(by_team.loc['DAL', 'implied_team_points'], 24.5)
+        self.assertEqual(by_team.loc['DAL', 'source_data_as_of'], '2026-09-24')
+        self.assertEqual(by_team.loc['DAL', 'source'], 'ESPN test')
+
+    def test_empty_input_is_a_no_op(self):
+        result = transform_espn_week_market_lines_to_current(pd.DataFrame(), 'ESPN test', '2026-09-24T15:00:00Z')
+
+        self.assertEqual(len(result), 0)
+
+
+class TransformEspnPlayerCardNewsTests(unittest.TestCase):
+    def test_adds_week_and_provenance_and_keeps_schema_column_order(self):
+        raw = pd.DataFrame([
+            {'player_id': '4360310', 'player_name': 'Trevor Lawrence', 'category': 'News', 'text': 'Threw 3 TDs.'},
+            {'player_id': '4360310', 'player_name': 'Trevor Lawrence', 'category': 'Spin', 'text': 'Yardage trending down.'},
+        ])
+
+        result = transform_espn_player_card_news_to_current(raw, 4, 'ESPN test', '2026-09-29T12:00:00Z')
+
+        self.assertListEqual(list(result.columns), get_workbook_schema('news_espn_week')['player_news_current']['columns'])
+        by_category = result.set_index('category')
+        self.assertEqual(by_category.loc['News', 'week'], 4)
+        self.assertEqual(by_category.loc['News', 'source_data_as_of'], '2026-09-29')
+        self.assertEqual(by_category.loc['News', 'source'], 'ESPN test')
+
+    def test_empty_input_is_a_no_op(self):
+        result = transform_espn_player_card_news_to_current(pd.DataFrame(), 4, 'ESPN test', '2026-09-29T12:00:00Z')
+        self.assertEqual(len(result), 0)
 
 
 class TransformEspnWeekLineupsTests(unittest.TestCase):

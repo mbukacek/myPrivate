@@ -10,8 +10,9 @@ from pathlib import Path
 import pandas as pd
 
 from support_sources import (
-    default_week_window, load_env_file, parse_espn_bye_weeks, parse_espn_matchup_schedule, parse_espn_pro_schedule, parse_espn_scoring_items,
-    parse_espn_week_player_pool, read_manual_import, summarize_nflverse_kicking_season,
+    default_week_window, load_env_file, parse_espn_bye_weeks, parse_espn_matchup_schedule, parse_espn_player_card_news,
+    parse_espn_pro_schedule, parse_espn_scoring_items, parse_espn_week_market_lines, parse_espn_week_player_pool,
+    read_manual_import, summarize_nflverse_kicking_season,
 )
 
 
@@ -192,6 +193,95 @@ class ParseEspnMatchupScheduleTests(unittest.TestCase):
         self.assertTrue(result.loc[2, 'result_locked'])
         self.assertTrue(pd.isna(result.loc[3, 'score_home']))  # not played: no fake 0.0
         self.assertIsNone(result.loc[4, 'team_away'])
+
+
+class ParseEspnWeekMarketLinesTests(unittest.TestCase):
+    def test_signed_spread_and_implied_points_per_team(self):
+        # Real shape (site.api.espn.com scoreboard, week 3 2026, DAL vs BAL, confirmed live
+        # 2026-09-24): 'spread'/'details' are phrased for whichever side is favored, but
+        # pointSpread.{home,away}.close.line already carries the correct sign per team.
+        events = [{
+            'date': '2026-09-27T20:25Z',
+            'competitions': [{
+                'date': '2026-09-27T20:25Z',
+                'competitors': [
+                    {'homeAway': 'home', 'team': {'abbreviation': 'DAL'}},
+                    {'homeAway': 'away', 'team': {'abbreviation': 'BAL'}},
+                ],
+                'odds': [{
+                    'provider': {'name': 'DraftKings'},
+                    'details': 'BAL -3.5',
+                    'spread': 3.5,
+                    'overUnder': 52.5,
+                    'pointSpread': {
+                        'home': {'close': {'line': '+3.5'}},
+                        'away': {'close': {'line': '-3.5'}},
+                    },
+                }],
+            }],
+        }]
+
+        result = parse_espn_week_market_lines(events, 3).set_index('nfl_team')
+
+        self.assertEqual(result.loc['DAL', 'opponent'], 'BAL')
+        self.assertEqual(result.loc['DAL', 'team_spread'], 3.5)
+        self.assertEqual(result.loc['DAL', 'implied_team_points'], 24.5)
+        self.assertEqual(result.loc['BAL', 'team_spread'], -3.5)
+        self.assertEqual(result.loc['BAL', 'implied_team_points'], 28.0)
+        self.assertEqual(result.loc['DAL', 'provider'], 'DraftKings')
+
+    def test_missing_odds_still_emits_both_team_rows_with_blank_fields(self):
+        events = [{
+            'competitions': [{
+                'date': '2026-10-04T17:00Z',
+                'competitors': [
+                    {'homeAway': 'home', 'team': {'abbreviation': 'TEN'}},
+                    {'homeAway': 'away', 'team': {'abbreviation': 'NE'}},
+                ],
+                'odds': [],
+            }],
+        }]
+
+        result = parse_espn_week_market_lines(events, 4).set_index('nfl_team')
+
+        self.assertListEqual(sorted(result.index), ['NE', 'TEN'])
+        self.assertIsNone(result.loc['TEN', 'team_spread'])
+        self.assertIsNone(result.loc['TEN', 'implied_team_points'])
+
+
+class ParseEspnPlayerCardNewsTests(unittest.TestCase):
+    def test_extracts_each_labelled_blurb(self):
+        # Real shape (Trevor Lawrence player card, confirmed live 2026-09-29): server-rendered,
+        # label and text as separate elements inside one <p class="FantasyNews__item">.
+        html = (
+            '<div><p class="FantasyNews__item pt4 n6 nws">'
+            '<b class="FantasyNews__label">News<!-- -->: </b>'
+            '<span class="FantasyNews__relDate">11 hours ago</span>'
+            '<span class="FantasyNews__content">Lawrence completed 19 of 29 passes for 182 yards with three touchdowns.</span>'
+            '</p>'
+            '<p class="FantasyNews__item pt4 n6">'
+            '<b class="FantasyNews__label">Spin<!-- -->: </b>'
+            '<span>Lawrence&#x27;s passing yardage continued its downward trend.</span>'
+            '</p>'
+            '<p class="FantasyNews__item pt4 n6 prjctn">'
+            '<b class="FantasyNews__label">ESPN Fantasy Projection<!-- -->: </b>'
+            '<span>Well positioned for mid-to-back-end QB1 production.</span>'
+            '</p></div>'
+        )
+
+        result = parse_espn_player_card_news(html, '4360310', 'Trevor Lawrence').set_index('category')
+
+        self.assertListEqual(sorted(result.index), ['ESPN Fantasy Projection', 'News', 'Spin'])
+        self.assertEqual(result.loc['News', 'player_id'], '4360310')
+        self.assertEqual(result.loc['News', 'player_name'], 'Trevor Lawrence')
+        self.assertIn('three touchdowns', result.loc['News', 'text'])
+        self.assertNotEqual(result.loc['News', 'text'], '11 hours ago')  # relDate span, not the content
+        self.assertIn('QB1 production', result.loc['ESPN Fantasy Projection', 'text'])
+
+    def test_page_with_no_blurbs_is_an_empty_frame_not_an_error(self):
+        result = parse_espn_player_card_news('<div>no fantasy news here</div>', '1', 'Nobody')
+        self.assertEqual(len(result), 0)
+        self.assertListEqual(list(result.columns), ['player_id', 'player_name', 'category', 'text'])
 
 
 class SummarizeNflverseKickingSeasonTests(unittest.TestCase):

@@ -127,7 +127,7 @@ def run(requested_week: int | None) -> None:
         ]
     )
 
-    out_path = BASE_DIR / f'week_review_w_{week:02d}.xlsx'
+    out_path = BASE_DIR / f'A_week_review_w_{week:02d}.xlsx'
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
     write_report_sheet(wb, 'Teams', teams, freeze='B2', delta_columns=('delta_vs_espn_exp', 'pts_left_on_bench'))

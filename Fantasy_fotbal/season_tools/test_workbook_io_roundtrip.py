@@ -30,7 +30,7 @@ class WorkbookRoundtripTests(unittest.TestCase):
         self.tmp_dir.cleanup()
 
     def test_new_workbook_has_all_tabs_with_headers_only(self):
-        for tab in ('injury_log', 'transactions_log', 'depth_charts_current', 'watchlist_notes'):
+        for tab in ('injury_log',):
             df = read_tab(self.path, tab)
             self.assertEqual(len(df), 0)
 
@@ -67,21 +67,23 @@ class WorkbookRoundtripTests(unittest.TestCase):
         self.assertEqual(len(read_tab(self.path, 'injury_log')), 1)
 
     def test_snapshot_replaces_wholesale(self):
+        path = Path(self.tmp_dir.name) / 'roster.xlsx'
+        create_workbook(path, '5_roster_espn_league_y')
         first = pd.DataFrame([
-            {'team': 'BUF', 'pos': 'QB', 'depth_rank': 1, 'player_id': '111',
-             'player_name': 'Josh Allen', 'as_of_date': '2026-09-01', 'source': 'test'},
+            {'team': 'CzechMate', 'player_id': '111', 'player_name': 'Josh Allen', 'pos': 'QB',
+             'roster_slot': 'QB', 'as_of_date': '2026-09-01'},
         ])
-        replace_snapshot(self.path, '3_news_espn_global_y', 'depth_charts_current', first)
+        replace_snapshot(path, '5_roster_espn_league_y', 'current_rosters', first)
 
         second = pd.DataFrame([
-            {'team': 'DET', 'pos': 'RB', 'depth_rank': 1, 'player_id': '222',
-             'player_name': 'Jahmyr Gibbs', 'as_of_date': '2026-09-08', 'source': 'test'},
+            {'team': 'CzechMate', 'player_id': '222', 'player_name': 'Jahmyr Gibbs', 'pos': 'RB',
+             'roster_slot': 'RB', 'as_of_date': '2026-09-08'},
         ])
-        replace_snapshot(self.path, '3_news_espn_global_y', 'depth_charts_current', second)
+        replace_snapshot(path, '5_roster_espn_league_y', 'current_rosters', second)
 
-        result = read_tab(self.path, 'depth_charts_current')
+        result = read_tab(path, 'current_rosters')
         self.assertEqual(len(result), 1)
-        self.assertEqual(result.iloc[0]['team'], 'DET')  # the stale BUF row is gone, not accumulated
+        self.assertEqual(result.iloc[0]['player_id'], '222')  # the stale row is gone, not accumulated
 
     def test_next_log_id_continues_from_max(self):
         row = pd.DataFrame([{
@@ -102,25 +104,26 @@ class WorkbookRoundtripTests(unittest.TestCase):
         wb.close()
 
     def test_ensure_tabs_exist_adds_only_the_missing_tab(self):
-        # Simulate a workbook created before its schema gained a new tab: drop 'team_stats',
+        # Simulate a workbook created before its schema gained a new tab: drop 'roster_history_log',
         # then check ensure_tabs_exist restores it without touching the others' existing data.
+        path = Path(self.tmp_dir.name) / 'roster.xlsx'
+        create_workbook(path, '5_roster_espn_league_y')
         row = pd.DataFrame([{
-            'log_id': 1, 'player_id': '111', 'player_name': 'Josh Allen', 'team': 'BUF',
-            'report_date': '2026-09-01', 'status': 'OUT', 'injury_type': 'Shoulder',
-            'expected_return': None, 'source': 'test', 'note': None,
+            'team': 'CzechMate', 'player_id': '111', 'player_name': 'Josh Allen', 'pos': 'QB',
+            'roster_slot': 'QB', 'as_of_date': '2026-09-01',
         }])
-        append_rows(self.path, '3_news_espn_global_y', 'injury_log', row)
+        replace_snapshot(path, '5_roster_espn_league_y', 'current_rosters', row)
 
-        wb = openpyxl.load_workbook(self.path)
-        del wb['transactions_log']
-        wb.save(self.path)
+        wb = openpyxl.load_workbook(path)
+        del wb['roster_history_log']
+        wb.save(path)
         wb.close()
 
-        added = ensure_tabs_exist(self.path, '3_news_espn_global_y')
+        added = ensure_tabs_exist(path, '5_roster_espn_league_y')
 
-        self.assertEqual(added, ['transactions_log'])
-        self.assertEqual(len(read_tab(self.path, 'transactions_log')), 0)  # recreated, header only
-        self.assertEqual(len(read_tab(self.path, 'injury_log')), 1)  # untouched, data survives
+        self.assertEqual(added, ['roster_history_log'])
+        self.assertEqual(len(read_tab(path, 'roster_history_log')), 0)  # recreated, header only
+        self.assertEqual(len(read_tab(path, 'current_rosters')), 1)  # untouched, data survives
 
     def test_ensure_tabs_exist_is_a_no_op_when_nothing_is_missing(self):
         added = ensure_tabs_exist(self.path, '3_news_espn_global_y')
@@ -261,41 +264,41 @@ class LatestRowsByKeyTests(unittest.TestCase):
 class UpsertSnapshotTests(unittest.TestCase):
     def setUp(self):
         self.tmp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.path = Path(self.tmp_dir.name) / 'data_soft_intel.xlsx'
-        create_workbook(self.path, '3_news_espn_global_y')
+        self.path = Path(self.tmp_dir.name) / 'roster.xlsx'
+        create_workbook(self.path, '5_roster_espn_league_y')
 
     def tearDown(self):
         self.tmp_dir.cleanup()
 
     def test_merges_by_key_without_wiping_other_writers_rows(self):
         first_writer = pd.DataFrame([
-            {'team': 'BUF', 'pos': 'QB', 'depth_rank': 1, 'player_id': '1', 'player_name': 'A', 'as_of_date': 'x', 'source': 'writer1'},
+            {'team': 'CzechMate', 'player_id': '1', 'player_name': 'A', 'pos': 'QB', 'roster_slot': 'QB', 'as_of_date': 'x'},
         ])
-        upsert_snapshot(self.path, '3_news_espn_global_y', 'depth_charts_current', first_writer, key_cols=['team', 'pos', 'depth_rank'])
+        upsert_snapshot(self.path, '5_roster_espn_league_y', 'current_rosters', first_writer, key_cols=['team', 'player_id'])
 
         second_writer = pd.DataFrame([
-            {'team': 'DET', 'pos': 'RB', 'depth_rank': 1, 'player_id': '2', 'player_name': 'B', 'as_of_date': 'x', 'source': 'writer2'},
+            {'team': 'Bahama Knight', 'player_id': '2', 'player_name': 'B', 'pos': 'RB', 'roster_slot': 'RB', 'as_of_date': 'x'},
         ])
-        upsert_snapshot(self.path, '3_news_espn_global_y', 'depth_charts_current', second_writer, key_cols=['team', 'pos', 'depth_rank'])
+        upsert_snapshot(self.path, '5_roster_espn_league_y', 'current_rosters', second_writer, key_cols=['team', 'player_id'])
 
-        result = read_tab(self.path, 'depth_charts_current')
+        result = read_tab(self.path, 'current_rosters')
         self.assertEqual(len(result), 2)  # writer2's call did not wipe writer1's row
-        self.assertSetEqual(set(result['team']), {'BUF', 'DET'})
+        self.assertSetEqual(set(result['team']), {'CzechMate', 'Bahama Knight'})
 
     def test_same_key_replaces_rather_than_duplicates(self):
         row = pd.DataFrame([
-            {'team': 'BUF', 'pos': 'QB', 'depth_rank': 1, 'player_id': '1', 'player_name': 'A', 'as_of_date': 'x', 'source': 'writer1'},
+            {'team': 'CzechMate', 'player_id': '1', 'player_name': 'A', 'pos': 'QB', 'roster_slot': 'QB', 'as_of_date': 'x'},
         ])
-        upsert_snapshot(self.path, '3_news_espn_global_y', 'depth_charts_current', row, key_cols=['team', 'pos', 'depth_rank'])
+        upsert_snapshot(self.path, '5_roster_espn_league_y', 'current_rosters', row, key_cols=['team', 'player_id'])
 
         updated = pd.DataFrame([
-            {'team': 'BUF', 'pos': 'QB', 'depth_rank': 1, 'player_id': '999', 'player_name': 'Someone Else', 'as_of_date': 'y', 'source': 'writer1'},
+            {'team': 'CzechMate', 'player_id': '1', 'player_name': 'Someone Else', 'pos': 'QB', 'roster_slot': 'BE', 'as_of_date': 'y'},
         ])
-        upsert_snapshot(self.path, '3_news_espn_global_y', 'depth_charts_current', updated, key_cols=['team', 'pos', 'depth_rank'])
+        upsert_snapshot(self.path, '5_roster_espn_league_y', 'current_rosters', updated, key_cols=['team', 'player_id'])
 
-        result = read_tab(self.path, 'depth_charts_current')
+        result = read_tab(self.path, 'current_rosters')
         self.assertEqual(len(result), 1)
-        self.assertEqual(result.iloc[0]['player_id'], '999')
+        self.assertEqual(result.iloc[0]['player_name'], 'Someone Else')
 
 
 class AppendRowsIfChangedTests(unittest.TestCase):

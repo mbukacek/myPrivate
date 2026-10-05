@@ -66,6 +66,7 @@ def get_steps() -> list:
         ('kicker model', 'run_build_kicker_model.py', []),
         ('offense/D-ST CTP recompute', 'run_update_ctp.py', []),
         ('weekly raw stat projections + estimate history', 'run_fetch_week_proj.py', []),
+        ('team betting lines (market cross-check)', 'run_fetch_market_lines.py', []),
         ('this week\'s own CTP', 'run_build_week_ctp.py', []),
         ('this week\'s league-scored check', 'run_fetch_week_score.py', []),
         ('actual week stats', 'run_fetch_week_stats.py', []),

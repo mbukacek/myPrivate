@@ -57,7 +57,7 @@ from support_sources import fetch_espn_players_by_status, get_espn_credentials
 from support_workbook_io import apply_autofilter, read_tab, workbook_path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-OUT_PATH = BASE_DIR / 'waiver_candidates.xlsx'
+OUT_PATH = BASE_DIR / 'A_waiver_candidates.xlsx'
 WEEK = 1
 
 TABLE_COLUMNS = [
@@ -72,6 +72,8 @@ def build_candidate_table(
     status_pool: pd.DataFrame, our_league: pd.DataFrame, week_ctp: pd.DataFrame,
     week_score: pd.DataFrame, external_general_espn_live: pd.DataFrame,
 ) -> pd.DataFrame:
+    if len(status_pool) == 0:
+        return pd.DataFrame(columns=['player_id'] + TABLE_COLUMNS)
     table = status_pool.rename(columns={
         'espn_id': 'player_id', 'full_name': 'player_name', 'team': 'nfl_team',
         'general_week_pts': 'external_general_week_pts_live',

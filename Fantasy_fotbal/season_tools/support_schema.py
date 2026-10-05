@@ -119,6 +119,8 @@ def get_workbook_schema(workbook: str) -> dict:
         return _proj_espn_week_schema()
     elif workbook == '3_news_espn_global_y':
         return _news_espn_year_schema()
+    elif workbook == 'news_espn_week':
+        return _news_espn_week_schema()
     elif workbook == '4_scoring_calc_league_y':
         return _scoring_calc_year_schema()
     elif workbook == 'scoring_calc_week':
@@ -324,6 +326,24 @@ def _proj_espn_week_schema() -> dict:
             'primary_key': ['log_id'],
             'columns': ['log_id'] + _pool_proj_columns(),
         },
+        # NFL team-level betting lines (added 2026-09-24) — a genuinely INDEPENDENT team-total
+        # projection source, from a sportsbook's market price rather than ESPN's own fantasy
+        # projection engine (see support_transform.transform_espn_week_market_lines_to_current's
+        # docstring for the cross-check this was built to support). No fantasy-league auth needed
+        # for this one (support_sources.fetch_espn_week_market_lines hits ESPN's public
+        # scoreboard). market_lines_log is line-movement history, same current+changelog pattern
+        # as pool_proj_* — a line moving before kickoff is real signal (closing-line value), not
+        # noise to discard.
+        'market_lines_current': {
+            'write_mode': 'snapshot',
+            'primary_key': ['nfl_team', 'week'],
+            'columns': _market_lines_columns(),
+        },
+        'market_lines_log': {
+            'write_mode': 'append',
+            'primary_key': ['log_id'],
+            'columns': ['log_id'] + _market_lines_columns(),
+        },
     }
 
 
@@ -336,7 +356,20 @@ def _pool_proj_columns() -> list:
     )
 
 
+def _market_lines_columns() -> list:
+    return [
+        'nfl_team', 'week', 'opponent', 'home_away', 'kickoff_utc', 'provider',
+        'team_spread', 'over_under', 'implied_team_points',
+        'source_data_as_of', 'pulled_at', 'source',
+    ]
+
+
 def _news_espn_year_schema() -> dict:
+    # transactions_log/depth_charts_current/watchlist_notes removed 2026-09-29: dead schema —
+    # transactions_log was a duplicate that no run_*.py ever wrote to (the real data has always
+    # been 5_roster_espn_league_y.xlsx/roster_history_log, written by run_fetch_transactions.py);
+    # the other two were never-implemented backlog with zero writers. Found via 3 permanently
+    # empty sheets in the live workbook — see FANTASY.md §10.
     return {
         'injury_log': {
             'write_mode': 'append',
@@ -346,23 +379,33 @@ def _news_espn_year_schema() -> dict:
                 'injury_type', 'expected_return', 'source', 'note',
             ],
         },
-        'transactions_log': {
+    }
+
+
+def _news_espn_week_schema() -> dict:
+    """One 3_news_espn_global_w_<week>.xlsx per NFL week (path built by
+    run_fetch_player_news.py: f'3_news_espn_global_w_{week:02d}.xlsx') — narrative fantasy blurbs
+    (News / Spin / ESPN Fantasy Projection) scraped from each player's ESPN player-card page
+    (support_sources.fetch_espn_player_card_news — server-rendered HTML, confirmed live
+    2026-09-29, no browser needed).
+
+    Deliberately scoped to whichever players the caller asks for (run_fetch_player_news.py
+    defaults to our own roster, ~16 players) rather than the whole ~430-player pool every other
+    weekly source covers: this is hundreds of individual page requests against espn.com, not one
+    bulk API call, so it gets a different (opt-in, wider-scope-on-purpose) usage pattern — see
+    that script's own docstring. Not part of run_refresh_all.py for the same reason.
+    """
+    columns = ['player_id', 'player_name', 'category', 'text', 'week', 'source_data_as_of', 'pulled_at', 'source']
+    return {
+        'player_news_current': {
+            'write_mode': 'snapshot',
+            'primary_key': ['player_id', 'category'],
+            'columns': columns,
+        },
+        'player_news_log': {
             'write_mode': 'append',
             'primary_key': ['log_id'],
-            'columns': [
-                'log_id', 'date', 'player_id', 'player_name', 'from_team', 'to_team',
-                'transaction_type', 'note', 'source',
-            ],
-        },
-        'depth_charts_current': {
-            'write_mode': 'snapshot',
-            'primary_key': ['team', 'pos', 'depth_rank'],
-            'columns': ['team', 'pos', 'depth_rank', 'player_id', 'player_name', 'as_of_date', 'source'],
-        },
-        'watchlist_notes': {
-            'write_mode': 'append',
-            'primary_key': ['player_id', 'date_added'],
-            'columns': ['player_id', 'player_name', 'date_added', 'note', 'tag', 'status'],
+            'columns': ['log_id'] + columns,
         },
     }
 

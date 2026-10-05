@@ -1,0 +1,277 @@
+FANTASY 2026 — season_tools MANUAL
+====================================
+Jak a kdy spouštět jednotlivé Python skripty. Podrobný kontext/metodika je v FANTASY.md,
+tohle je jen praktický seznam příkazů. Všechny příkazy se spouští z `season_tools/`:
+
+    cd season_tools
+    python <skript>.py [--argumenty]
+
+Před čímkoliv, co zapisuje: zavřít všechny .xlsx otevřené v Excelu (jinak PermissionError,
+zapíše se to jako kopie s časovým razítkem vedle).
+
+Credentials: ESPN_SWID / ESPN_S2 v `season_tools/.env` (gitignored). Bez nich skripty
+s "potřebuje ESPN přihlášení: ANO" rovnou skončí s hláškou, ne s tracebackem.
+
+Pojmenování: analytické reporty (ne syrová ETL data) mají prefix `A_`; ty vázané na
+konkrétní NFL týden mají navíc `_w_NN` suffix a NEPŘEPISUJÍ se navzájem přes týdny —
+starší týdny se archivují ručně do `archive_season_2026/` (2026-09-29: uživatel bude
+přesouvat sám, tenhle manuál to jen eviduje pro budoucí hledání).
+
+
+================================================================================
+ČÁST 1 — TÝDENNÍ RUTINA (spouštět 2-3x týdně: středa/čtvrtek večer + neděle ráno,
+dokud neběží zápasy dalšího týdne)
+================================================================================
+
+1.1 Hlavní refresh — VŽDY SPUSTIT JAKO PRVNÍ
+--------------------------------------------
+run_refresh_all.py
+  Popis:   Spustí celý ETL řetězec (viz seznam kroků v části 3) v jednom běhu —
+           injuries, rostery, transakce, kicker model, CTP, týdenní projekce,
+           sázkové kurzy, týdenní CTP, skutečné statistiky, naše skóre skutečnosti,
+           sestavy/rozpis, nflverse tvrdá data.
+  Zdroj:   ESPN Fantasy API (živě), nflverse (živě), ESPN veřejné scoreboard API.
+  Cíl:     všechny číslované workbooky (1_.../2_.../3_.../4_.../5_...xlsx).
+  Příkaz:  python run_refresh_all.py --auto-approve-soft-intel
+  ESPN:    ANO
+
+1.2 Analytické reporty — spustit PO refreshi
+---------------------------------------------
+run_analyze_scoring_prediction.py
+  Popis:   Naše CTP metodika na CELÝ ESPN pool (rostrovaní i volní agenti, ~430+
+           hráčů) pro aktuální týden, rozpad skóre do 6 kategorií (rec/run TD,
+           rec/run Y, return, other) + záložka week_factors (experimentální
+           dekompozice: injury status, síla oponenta globálně/na pozici, game
+           script ze sázkových kurzů, run/pass tendence týmu, trend role hráče,
+           hot/cold streak).
+  Zdroj:   2_proj_espn_global_w_NN.xlsx (pool_proj_current, market_lines_current),
+           4_scoring_calc_league_y.xlsx (league_scoring_rules, ctp_our_league),
+           1_stats_nflverse_global_y_2026.xlsx (team_stats, player_stats_weekly,
+           game_results, player_usage_weekly).
+  Cíl:     A_scoring_prediction_w_NN.xlsx (Prediction, week_factors).
+  Příkaz:  python run_analyze_scoring_prediction.py           (aktuální týden)
+           python run_analyze_scoring_prediction.py --week 4
+  ESPN:    ANO (jen pro zjištění aktuálního týdne; samotná data jsou už na disku)
+
+run_analyze_week_focus.py
+  Popis:   Jedna záložka, jedna řádka na náš roster spot (starteři i lavička):
+           role v reálném týmu (WR1/RB2/Returner...), NFL oponent, KICKOFF_PRG
+           (pražský čas, obarveno podle dne — čt/pá/so/po), injury status,
+           projekce + rozpad statistik, textová poznámka co sledovat.
+  Zdroj:   5_roster_espn_league_y.xlsx (starters_by_week), 2_proj_espn_global_w_NN
+           (pool_proj_current, market_lines_current), 4_scoring_calc_league_w_NN
+           (week_ctp_current), 1_stats_nflverse_global_y_2026 (player_usage_weekly).
+           Navíc 1 živé volání na jersey čísla (fetch_espn_team_jersey_numbers).
+  Cíl:     A_week_focus_w_NN.xlsx (Focus).
+  Příkaz:  python run_analyze_week_focus.py                   (aktuální týden)
+           python run_analyze_week_focus.py --week 4
+  ESPN:    ANO
+
+run_analyze_free_agents.py
+  Popis:   Waiver/free-agent asistent pro CzechMate — kolik by přidání zlepšilo
+           nejlepší možnou sestavu (týden i sezóna), s kým srovnat, termín rozhodnutí.
+  Zdroj:   2_proj_espn_global_w_NN.xlsx, 5_roster_espn_league_y.xlsx, živé ESPN
+           volání na FREEAGENT/WAIVERS pool a transakční pravidla.
+  Cíl:     A_free_agent_analysis_w_NN.xlsx (+ vstupní free_agent_notes_w_NN.csv,
+           pokud existuje).
+  Příkaz:  python run_analyze_free_agents.py                  (aktuální/nejbližší týden)
+  ESPN:    ANO
+
+run_analyze_week_review.py   — až PO odehrání týdne
+  Popis:   Zpětné vyhodnocení odehraného týdne pro všech 10 týmů — skutečnost vs.
+           poslední odhad před výkopem, nejlepší možná sestava, automatické flagy
+           a šablonovaný souhrn česky. Volitelně bere ruční poznámky z
+           week_review_notes_w_NN.csv (scope team/player) a vrací je do sloupce
+           claude_note.
+  Zdroj:   5_roster_espn_league_y.xlsx, 1_stats_espn_global_w_NN.xlsx,
+           4_scoring_calc_league_w_NN.xlsx (week_actual_calc),
+           2_proj_espn_global_w_NN.xlsx (pool_proj_log, week_proj_log),
+           4_scoring_external_league_w_NN.xlsx (week_score_log),
+           1_stats_nflverse_global_y_2026.xlsx (player_usage_weekly).
+  Cíl:     A_week_review_w_NN.xlsx (Teams, Players, Estimate_History, Free_Agents, Legend).
+  Příkaz:  python run_analyze_week_review.py                  (poslední odehraný týden)
+           python run_analyze_week_review.py --week 3
+  ESPN:    NE (čte jen už stažená data)
+
+run_analyze_scoring_analysis.py   — až PO odehrání týdne
+  Popis:   "Actuals" protějšek k scoring_prediction — skutečně naskórovaný týden,
+           stejný polish (bez player_id/week, opponent přidán, team na konci
+           s Free Agent/Waiver popiskem). Je prázdný, dokud se daný týden nedohraje.
+  Zdroj:   4_scoring_calc_league_w_NN.xlsx (week_actual_calc),
+           1_stats_espn_global_w_NN.xlsx (opponent/espn_status lookup).
+  Cíl:     A_scoring_analysis_w_NN.xlsx (Analysis).
+  Příkaz:  python run_analyze_scoring_analysis.py              (aktuální týden)
+           python run_analyze_scoring_analysis.py --week 3
+  ESPN:    ANO (jen pro zjištění aktuálního týdne)
+
+
+================================================================================
+ČÁST 2 — MĚSÍČNÍ / PŘÍLEŽITOSTNÉ / MIMOŘÁDNÉ
+================================================================================
+
+run_fetch_nfl_rosters.py
+  Popis:   MANUÁLNÍ, NENÍ SOUČÁST run_refresh_all.py. Čísla na dresu + základní bio
+           (výška/váha/škola/draft) pro všechny NFL hráče — espn_api knihovna vrací
+           jersey prázdné, tohle je náhradní zdroj. ŽÁDNÁ historie/changelog
+           (nebude se verzovat) — každé spuštění soubor celý přepíše.
+  Zdroj:   nflverse players.csv (veřejné, bez přihlášení).
+  Cíl:     1_nfl_rosters_2026.xlsx (rosters) — v .gitignore, necommitovat.
+  Příkaz:  python run_fetch_nfl_rosters.py
+           python run_fetch_nfl_rosters.py --season 2026
+  ESPN:    NE
+  Kdy spustit znovu: hráč změnil dres/číslo, trejd, nebo prostě "dávno neběželo".
+
+run_fetch_official_models.py
+  Popis:   Načte externí/obecné roční projekce z jednoho ze 3 zdrojů — živé ESPN,
+           zamrzlý engine_json (draft-day model), nebo ruční CSV/XLSX import.
+           Používá se řídce — hlavně když chceme obnovit srovnávací "general" čísla.
+  Zdroj:   espn_live -> živé ESPN API; engine_json -> fantasy_2026_v2.1_sources/
+           fantasy_2026_inputs_v031.json; manual -> soubor přes --path + --column-map.
+  Cíl:     2_proj_all_global_y.xlsx (projections_current/_long),
+           4_scoring_external_general_y.xlsx (external_general_current).
+  Příkaz:  python run_fetch_official_models.py --source espn_live
+           python run_fetch_official_models.py --source engine_json
+           python run_fetch_official_models.py --source manual --path export.csv --column-map map.json
+  ESPN:    ANO (i pro manual — kvůli crosswalku player_id)
+
+run_fetch_hard_stats.py --season YYYY
+  Popis:   Normálně součást run_refresh_all.py pro AKTUÁLNÍ sezónu. Spouštět ručně
+           navíc jen pro UZAVŘENOU starší sezónu (2024/2025), jednou stačí.
+  Zdroj:   nflverse (stats_player_week, schedules, snap_counts, players.csv).
+  Cíl:     1_stats_nflverse_global_y_<season>.xlsx (player_stats_weekly, game_results,
+           team_stats, player_usage_weekly).
+  Příkaz:  python run_fetch_hard_stats.py --season 2025
+  ESPN:    ANO (jen crosswalk)
+
+run_analyze_player_scoring.py
+  Popis:   Jednorázová validace naší metodiky vs. obecné modely — sezónní i týden 1
+           (pořád hardcoded na WEEK=1 jako referenční vzorek, ne aktuální týden).
+  Zdroj:   5_roster_espn_league_y.xlsx, 4_scoring_calc_league_y.xlsx,
+           2_proj_all_global_y.xlsx, 4_scoring_external_general_y.xlsx,
+           4_scoring_calc_league_w_01.xlsx, 4_scoring_external_league_w_01.xlsx.
+  Cíl:     A_player_scoring_analysis.xlsx (Summary, Season_Players, Week1_Players).
+  Příkaz:  python run_analyze_player_scoring.py
+  ESPN:    NE
+
+run_analyze_team_projections.py
+  Popis:   Power ranking všech 10 týmů — naše vs. obecné skóre, per-tým listy.
+  Zdroj:   5_roster_espn_league_y.xlsx, 4_scoring_calc_league_y.xlsx,
+           4_scoring_external_general_y.xlsx.
+  Cíl:     A_team_projection_check.xlsx (Summary + 10 týmových listů).
+  Příkaz:  python run_analyze_team_projections.py
+  ESPN:    NE
+
+run_analyze_waiver_candidates.py
+  Popis:   PŮVODNÍ waiver nástroj, NAHRAZEN run_analyze_free_agents.py — ponechán
+           jen pro srovnání. Řadí podle ROČNÍ CTP, týdenní sloupce jsou většinou
+           prázdné/zastaralé (hardcoded WEEK=1).
+  Zdroj:   živé ESPN FREEAGENT/WAIVERS pool, 4_scoring_calc_league_y.xlsx,
+           4_scoring_calc_league_w_01.xlsx, 4_scoring_external_league_w_01.xlsx.
+  Cíl:     A_waiver_candidates.xlsx (Free_Agents, Waivers).
+  Příkaz:  python run_analyze_waiver_candidates.py
+  ESPN:    ANO
+
+run_verify_official_model_scoring.py
+  Popis:   Jednorázový audit (ne ETL) — nezávisle přepočítá projekce pod ESPN
+           non-PPR/PPR pravidly a naším Core vzorcem, aby se zjistilo, jaká
+           pravidla espn_proj_ffpt reálně používá (zjištěno: PPR, ne pravidla
+           téhle non-PPR ligy).
+  Zdroj:   fantasy_2026_v2.1_sources/fantasy_2026_inputs_v031.json (offline, žádné API).
+  Cíl:     official_model_scoring_verification.csv.
+  Příkaz:  python run_verify_official_model_scoring.py
+  ESPN:    NE
+
+run_init_workbooks.py
+  Popis:   Jednorázové založení chybějících core workbooků (jen hlavičky, bez dat).
+           Existující soubory nechá být. Spustit jen po přidání nového workbooku
+           do support_schema.py, nebo při úplně novém checkoutu bez dat.
+  Zdroj:   žádný (jen support_schema.get_all_workbook_names()).
+  Cíl:     libovolné chybějící core workbooky.
+  Příkaz:  python run_init_workbooks.py
+  ESPN:    NE
+
+
+================================================================================
+ČÁST 3 — JEDNOTLIVÉ KROKY run_refresh_all.py (pro ruční doplnění/debug jednoho
+kroku, např. po opravě statistik nebo když celý refresh spadne uprostřed)
+================================================================================
+Pořadí, ve kterém je volá run_refresh_all.py:
+
+run_fetch_soft_intel.py [--auto-approve]
+  Popis:   ESPN injury report. BEZ --auto-approve jen zapíše ke kontrole do
+           season_tools/injury_log_pending_review.csv (needs mít ESPN login,
+           ale funguje i bez něj s prázdným crosswalkem).
+  Cíl:     bez flagu: injury_log_pending_review.csv (review, mimo workbook).
+           s --auto-approve: 3_news_espn_global_y.xlsx / injury_log.
+  ESPN:    volitelné (nepadá bez něj)
+
+run_update_rosters.py
+  Popis:   Aktuální rostery všech týmů v lize, snapshot.
+  Cíl:     5_roster_espn_league_y.xlsx / current_rosters.
+  ESPN:    ANO
+
+run_fetch_transactions.py [--size N]
+  Popis:   Nedávná ligová aktivita (add/drop/waiver/trade), append-only log.
+  Cíl:     5_roster_espn_league_y.xlsx / roster_history_log.
+  ESPN:    ANO
+
+run_build_kicker_model.py [--history-season YYYY]
+  Popis:   Postaví kicker model z nflverse historie (ESPN/nflverse žádný nemá).
+  Cíl:     1_stats_nflverse_global_y_<history-season>.xlsx / kicker_stats_season;
+           4_scoring_calc_league_y.xlsx / ctp_our_league (jen K řádky).
+  ESPN:    ANO
+
+run_update_ctp.py
+  Popis:   Přepočítá naše roční CTP (offense živě, D/ST ze zamrzlého 2025 modelu).
+  Cíl:     4_scoring_calc_league_y.xlsx / league_scoring_rules(_log), ctp_our_league.
+  ESPN:    ANO
+
+run_fetch_week_proj.py [--week N]
+  Popis:   Týdenní syrové projekce — lineup box-score (jen aktuální týden) +
+           celý pool (aktuální+příští týden) s historií odhadů.
+  Cíl:     2_proj_espn_global_w_NN.xlsx / week_proj_current(_log), pool_proj_current(_log).
+  ESPN:    ANO
+
+run_fetch_market_lines.py [--week N]
+  Popis:   Sázkové kurzy (spread/total/implied points) za celé kolo, z veřejného
+           ESPN scoreboard (DraftKings kurzy vestavěné) — BEZ ESPN fantasy loginu.
+  Cíl:     2_proj_espn_global_w_NN.xlsx / market_lines_current(_log).
+  ESPN:    jen pro zjištění aktuálního týdne (samotná data ne)
+
+run_build_week_ctp.py
+  Popis:   Naše týdenní CTP (offense z projekce, K/D-ST ze živého box score).
+  Cíl:     4_scoring_calc_league_w_NN.xlsx / week_ctp_current.
+  ESPN:    ANO
+
+run_fetch_week_score.py
+  Popis:   ESPN vlastní týdenní skóre PODLE NAŠICH pravidel (kontrola proti CTP).
+  Cíl:     4_scoring_external_league_w_NN.xlsx / week_score_current(_log).
+  ESPN:    ANO
+
+run_fetch_week_stats.py [--week N]
+  Popis:   Skutečné statistiky týdne + ESPN skutečný total, celý pool.
+  Cíl:     1_stats_espn_global_w_NN.xlsx / week_stats_current(_log);
+           4_scoring_external_league_w_NN.xlsx / week_actual_current(_log).
+  ESPN:    ANO
+
+run_build_week_actual_score.py [--week N]
+  Popis:   Naše skóre skutečnosti podle pravidel ligy, sladěno s ESPN.
+  Cíl:     4_scoring_calc_league_w_NN.xlsx / week_actual_calc.
+  ESPN:    ANO
+
+run_fetch_week_lineups.py [--week N]
+  Popis:   Kdo nastoupil/seděl který týden + celý rozpis/výsledky zápasů ligy.
+  Cíl:     5_roster_espn_league_y.xlsx / starters_by_week, matchup_schedule.
+  ESPN:    ANO
+
+run_fetch_hard_stats.py --season YYYY
+  Popis:   nflverse tvrdá data pro AKTUÁLNÍ sezónu (viz i část 2 pro starší sezóny).
+  Cíl:     1_stats_nflverse_global_y_<season>.xlsx (všechny 4 taby).
+  ESPN:    ANO (crosswalk)
+
+
+================================================================================
+ČÁST 4 — TESTY
+================================================================================
+python -m unittest discover -p "test_*.py"
+  Žádný test nedělá živé síťové volání. Spustit před i po jakékoliv úpravě kódu.
