@@ -18,8 +18,23 @@ from support_schema import get_espn_week_identity_columns, get_stat_metric_colum
 from support_workbook_io import is_missing_value
 
 
+def crosswalk_espn_ids(raw_stats: pd.DataFrame, nflverse_players: pd.DataFrame, player_index: pd.DataFrame, team_col: str) -> pd.Series:
+    """ESPN player_id for every row of nflverse stats (aligned to raw_stats' index): exact through nflverse's own
+    players.csv (gsis_id -> espn_id) first, and only the rows that crosswalk cannot map through the name/team resolver.
+    The name resolver alone misses spelling differences (nflverse 'Josh Palmer' vs ESPN 'Joshua Palmer' came out as
+    UNRESOLVED::joshpalmer|BUF, 2026-10-06) — and every join on player_id downstream silently lost him."""
+    espn_by_gsis = {row['gsis_id']: _normalize_espn_id(row['espn_id']) for _, row in nflverse_players.iterrows() if not is_missing_value(row['gsis_id'])}
+    ids = raw_stats['player_id'].map(espn_by_gsis)
+    unmatched = raw_stats[ids.isna()]
+    if len(unmatched) > 0:
+        ids = ids.copy()
+        ids.loc[unmatched.index] = resolve_player_ids(unmatched, player_index, name_col='player_display_name', team_col=team_col)['player_id'].values
+    return ids
+
+
 def transform_nflverse_to_player_stats_weekly(
     raw_stats: pd.DataFrame, player_index: pd.DataFrame, source_name: str, pulled_at: str,
+    nflverse_players: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """nflverse weekly player stats (support_sources.fetch_nflverse_player_stats) -> player_stats_weekly.
 
@@ -27,9 +42,16 @@ def transform_nflverse_to_player_stats_weekly(
     passing_interceptions, sacks_suffered, kickoff/punt_return_yards) and the retired
     player_stats.csv (recent_team, interceptions, sacks) — see support_sources'
     NFLVERSE_PLAYER_STATS_URL_TEMPLATE for the move.
+
+    player_id: with `nflverse_players` (players.csv) and the gsis player_id column present, the exact crosswalk
+    first and the name resolver only as a fallback (crosswalk_espn_ids); without them the name resolver alone.
     """
     team_col = 'team' if 'team' in raw_stats.columns else 'recent_team'
-    resolved = resolve_player_ids(raw_stats, player_index, name_col='player_display_name', team_col=team_col)
+    if nflverse_players is not None and 'player_id' in raw_stats.columns:
+        resolved = raw_stats.reset_index(drop=True).copy()
+        resolved['player_id'] = crosswalk_espn_ids(resolved, nflverse_players, player_index, team_col).values
+    else:
+        resolved = resolve_player_ids(raw_stats, player_index, name_col='player_display_name', team_col=team_col)
     has_return_columns = 'kickoff_return_yards' in raw_stats.columns or 'punt_return_yards' in raw_stats.columns
 
     rows = []
@@ -673,7 +695,6 @@ def transform_nflverse_to_player_usage_weekly(
     """nflverse weekly offense stats + snap counts -> player_usage_weekly. player_id comes from
     nflverse's own players.csv (gsis_id -> espn_id) first; only rows that crosswalk can't map go
     through the name/team resolver. Snap counts are keyed by PFR id, bridged the same way."""
-    espn_by_gsis = {row['gsis_id']: _normalize_espn_id(row['espn_id']) for _, row in nflverse_players.iterrows() if not is_missing_value(row['gsis_id'])}
     gsis_by_pfr = {row['pfr_id']: row['gsis_id'] for _, row in nflverse_players.iterrows() if not is_missing_value(row['pfr_id'])}
     snaps = snap_counts.copy()
     snaps['gsis_id'] = snaps['pfr_player_id'].map(gsis_by_pfr)
@@ -681,11 +702,7 @@ def transform_nflverse_to_player_usage_weekly(
 
     team_col = 'team' if 'team' in raw_stats.columns else 'recent_team'
     stats = raw_stats.reset_index(drop=True)
-    stats['espn_id'] = stats['player_id'].map(espn_by_gsis)
-    unmatched = stats[stats['espn_id'].isna()]
-    if len(unmatched) > 0:
-        resolved = resolve_player_ids(unmatched, player_index, name_col='player_display_name', team_col=team_col)
-        stats.loc[unmatched.index, 'espn_id'] = resolved['player_id'].values
+    stats['espn_id'] = crosswalk_espn_ids(stats, nflverse_players, player_index, team_col)
 
     rows = []
     for _, source_row in stats.iterrows():

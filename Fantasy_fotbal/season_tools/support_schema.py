@@ -326,6 +326,16 @@ def _proj_espn_week_schema() -> dict:
             'primary_key': ['log_id'],
             'columns': ['log_id'] + _pool_proj_columns(),
         },
+        # The whole pool's projection for EVERY remaining NFL week (current week .. 18), one row per player and week
+        # (added 2026-10-06 by run_fetch_future_proj.py; snapshot, replaced on every run, lives in the CURRENT week's
+        # file). ESPN projects each future week with that week's opponent and 0 / no row on a bye, so summing
+        # proj_fantasy_pts_published (already scored under this league's rules) over the weeks left is a
+        # schedule-aware rest-of-season projection — used by A_player_card's Summary. Same columns as pool_proj_current.
+        'pool_proj_future': {
+            'write_mode': 'snapshot',
+            'primary_key': ['player_id', 'week'],
+            'columns': _pool_proj_columns(),
+        },
         # NFL team-level betting lines (added 2026-09-24) — a genuinely INDEPENDENT team-total
         # projection source, from a sportsbook's market price rather than ESPN's own fantasy
         # projection engine (see support_transform.transform_espn_week_market_lines_to_current's

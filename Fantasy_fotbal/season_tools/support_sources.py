@@ -26,7 +26,8 @@ SLEEPER_PLAYERS_URL = 'https://api.sleeper.app/v1/players/nfl'
 # Weekly stats for every position, kickers included, now live in one file per season.
 NFLVERSE_PLAYER_STATS_URL_TEMPLATE = 'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{season}.csv'
 NFLVERSE_SNAP_COUNTS_URL_TEMPLATE = 'https://github.com/nflverse/nflverse-data/releases/download/snap_counts/snap_counts_{season}.csv'
-NFLVERSE_PLAYERS_URL = 'https://github.com/nflverse/nflverse-data/releases/download/players/players.csv'
+NFLVERSE_PBP_URL_TEMPLATE = 'https://github.com/nflverse/nflverse-data/releases/download/pbp/play_by_play_{season}.csv'
+NFLVERSE_PLAYERS_URL ='https://github.com/nflverse/nflverse-data/releases/download/players/players.csv'
 NFLVERSE_SCHEDULES_URL = 'https://github.com/nflverse/nflverse-data/releases/download/schedules/games.csv'
 ESPN_INJURIES_URL = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/injuries'
 ESPN_SCOREBOARD_URL = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard'
@@ -673,6 +674,13 @@ def fetch_nflverse_snap_counts(season: int) -> pd.DataFrame:
     """Per-game offense/defense/special-teams snap counts and shares for one season (nflverse,
     sourced from Pro Football Reference — keyed by pfr_player_id, not gsis id)."""
     return pd.read_csv(NFLVERSE_SNAP_COUNTS_URL_TEMPLATE.format(season=season), low_memory=False)
+
+
+def fetch_nflverse_play_by_play(season: int) -> pd.DataFrame:
+    """Every play of one NFL season (all ~370 nflverse columns, no filtering — rushing, passing air
+    yards, returns, kicks... are all derived from this one table later), public nflverse-data release."""
+    plays = pd.read_csv(NFLVERSE_PBP_URL_TEMPLATE.format(season=season), low_memory=False)
+    return plays[plays['season'] == season].copy()
 
 
 def fetch_nflverse_players() -> pd.DataFrame:

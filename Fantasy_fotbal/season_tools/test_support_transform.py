@@ -88,6 +88,40 @@ class TransformNflverseTests(unittest.TestCase):
         self.assertEqual(row['return_yd'], 30)
 
 
+class WeeklyStatsCrosswalkTests(unittest.TestCase):
+    """Regression (2026-10-06): nflverse 'Josh Palmer' vs ESPN 'Joshua Palmer' made the name resolver return
+    UNRESOLVED::joshpalmer|BUF; player_usage_weekly (crosswalk first) had the right id, player_stats_weekly did not,
+    so every join on player_id (fantasy points, CTP, usage) lost him."""
+
+    def _raw(self):
+        def row(gsis, name, team):
+            return {'player_id': gsis, 'player_display_name': name, 'position': 'WR', 'team': team, 'season': 2026, 'week': 1,
+                    'attempts': 0, 'completions': 0, 'passing_yards': 0, 'passing_tds': 0, 'passing_interceptions': 0, 'sacks_suffered': 0,
+                    'carries': 0, 'rushing_yards': 0, 'rushing_tds': 0, 'targets': 2, 'receptions': 1, 'receiving_yards': 34, 'receiving_tds': 1}
+        return pd.DataFrame([row('00-0036988', 'Josh Palmer', 'BUF'), row('00-0040001', 'Gabe Davis Jr.', 'BUF'), row('00-0050000', 'Nobody Known', 'BUF')])
+
+    def _index(self):
+        return build_player_index(pd.DataFrame([
+            {'espn_id': '4242433', 'full_name': 'Joshua Palmer', 'team': 'BUF', 'position': 'WR'},
+            {'espn_id': '777', 'full_name': 'Gabe Davis', 'team': 'BUF', 'position': 'WR'},
+        ]))
+
+    def test_name_resolver_alone_leaves_the_spelling_mismatch_unresolved(self):
+        result = transform_nflverse_to_player_stats_weekly(self._raw(), self._index(), 'nflverse test', '2026-10-06T00:00:00Z')
+        self.assertTrue(result.set_index('player_name').loc['Josh Palmer', 'player_id'].startswith('UNRESOLVED::'))
+
+    def test_crosswalk_gives_the_exact_espn_id_and_the_name_resolver_stays_the_fallback(self):
+        players = pd.DataFrame([
+            {'gsis_id': '00-0036988', 'pfr_id': 'PalmJo01', 'espn_id': '4242433.0'},
+            {'gsis_id': '00-0040001', 'pfr_id': 'DaviGa01', 'espn_id': None},         # not in the crosswalk: fall back to the name
+        ])
+        result = transform_nflverse_to_player_stats_weekly(self._raw(), self._index(), 'nflverse test', '2026-10-06T00:00:00Z', players).set_index('player_name')
+        self.assertEqual(result.loc['Josh Palmer', 'player_id'], '4242433')
+        self.assertEqual(result.loc['Gabe Davis Jr.', 'player_id'], '777')
+        self.assertTrue(result.loc['Nobody Known', 'player_id'].startswith('UNRESOLVED::'))
+        self.assertEqual(result.loc['Josh Palmer', 'rec_td'], 1)
+
+
 class ComputeGameStateTests(unittest.TestCase):
     def test_states_around_kickoff(self):
         kickoff = '2026-09-13T17:00:00Z'

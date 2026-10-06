@@ -88,8 +88,9 @@ def run(season: int) -> None:
         print(f'no nflverse rows for season {season} — nothing to load')
         return
 
+    nflverse_players = fetch_nflverse_players()   # gsis_id -> espn_id crosswalk: exact ids before the name resolver
     player_stats_weekly = _dedupe_player_weeks(
-        transform_nflverse_to_player_stats_weekly(raw_stats, player_index, STATS_SOURCE_NAME, pulled_at), 'player_stats_weekly',
+        transform_nflverse_to_player_stats_weekly(raw_stats, player_index, STATS_SOURCE_NAME, pulled_at, nflverse_players), 'player_stats_weekly',
     )
     raw_schedules = fetch_nflverse_schedules(season)
     game_results = transform_schedules_to_game_results(raw_schedules, SCHEDULE_SOURCE_NAME, pulled_at)
@@ -109,7 +110,7 @@ def run(season: int) -> None:
     except urllib.error.HTTPError as error:
         print(f'no nflverse snap counts for {season} ({error}) — player_usage_weekly not written')
         return
-    usage = transform_nflverse_to_player_usage_weekly(raw_stats, raw_snaps, fetch_nflverse_players(), player_index, USAGE_SOURCE_NAME, pulled_at)
+    usage = transform_nflverse_to_player_usage_weekly(raw_stats, raw_snaps, nflverse_players, player_index, USAGE_SOURCE_NAME, pulled_at)
     _write_tab(path, 'player_usage_weekly', _dedupe_player_weeks(usage, 'player_usage_weekly'))
 
 

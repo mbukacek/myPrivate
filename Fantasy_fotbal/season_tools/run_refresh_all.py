@@ -29,6 +29,11 @@ Runs, in order, everything that has a genuinely live source worth re-pulling on 
  11. lineups + matchup schedule (run_fetch_week_lineups.py) — starters/bench per team per week.
  12. nflverse stats + usage for the CURRENT season (run_fetch_hard_stats.py --season <league
      season>) — snap shares/target share for the week review.
+ 6b. ESPN projections of EVERY remaining week (run_fetch_future_proj.py, added 2026-10-06) — pool_proj_future in
+     the current week's 2_proj file; the schedule-aware base of the rest-of-season fantasy projection (A_player_card).
+ 13. nflverse play-by-play for the CURRENT season (run_fetch_pbp.py, added 2026-10-06) — every play,
+     full CSV snapshot replaced on each run (1_stats_nflverse_pbp_y_<season>.csv); the base for
+     per-carry / air-yards / return / kick analyses (A_player_card).
 Step 6 now also logs the whole pool's projection history for the current and next week — the
 "last estimate before kickoff" run_analyze_week_review.py compares reality against is only as
 good as how often this routine ran before the games.
@@ -66,6 +71,7 @@ def get_steps() -> list:
         ('kicker model', 'run_build_kicker_model.py', []),
         ('offense/D-ST CTP recompute', 'run_update_ctp.py', []),
         ('weekly raw stat projections + estimate history', 'run_fetch_week_proj.py', []),
+        ('ESPN projections of every remaining week', 'run_fetch_future_proj.py', []),
         ('team betting lines (market cross-check)', 'run_fetch_market_lines.py', []),
         ('this week\'s own CTP', 'run_build_week_ctp.py', []),
         ('this week\'s league-scored check', 'run_fetch_week_score.py', []),
@@ -73,6 +79,7 @@ def get_steps() -> list:
         ('our score of the actual week', 'run_build_week_actual_score.py', []),
         ('lineups + matchup schedule', 'run_fetch_week_lineups.py', []),
         ('nflverse stats + usage, current season', 'run_fetch_hard_stats.py', ['--season', str(get_league_config()['season'])]),
+        ('nflverse play-by-play, current season', 'run_fetch_pbp.py', ['--season', str(get_league_config()['season'])]),
     ]
 
 

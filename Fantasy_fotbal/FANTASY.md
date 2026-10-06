@@ -1,6 +1,6 @@
-# Fantasy Football 2026 — Project Handover
+﻿# Fantasy Football 2026 — Project Handover
 
-**Liga:** ESPN 725845 · 10 týmů · snake · 15 kol · non-PPR · 6pt passing TD · −1/sack · CzechMate = náš tým (draft slot 4)
+**Liga:** ESPN 725845 · 10 týmů · snake · 13 kol základní části + play off (týdny 14–16) + finále (týdny 17–18) · non-PPR · 6pt passing TD · −1/sack · CzechMate = náš tým (draft slot 4)
 **Stav k tomuto dokumentu:** sezóna běží, week 3 odehrán (29. 9. 2026). Draft proběhl 6. 9. 2026. Aktivní systém je `season_tools/` (Python ETL) — draft-day Excel toolchain je hotový a zamrzlý. Od 14. 9. existuje týdenní vrstva realita vs. odhad a týdenní review (§8b).
 **Jak co spustit:** `season_tools/manual.txt` — kompletní seznam příkazů (týdenní rutina, měsíční/příležitostné, jednotlivé kroky refreshe), s popisem/zdrojem/cílem pro každý skript. Tenhle dokument (FANTASY.md) je metodika a proč; manual.txt je jak.
 **Pojmenování reportů (2026-09-29):** analytické reporty mají prefix `A_` (odlišuje je od syrových číslovaných ETL workbooků 1_/2_/3_/4_/5_); týdenní z nich mají navíc `_w_NN` a přes týdny se NEPŘEPISUJÍ — starší týdny uživatel ručně přesouvá do `archive_season_2026/` (pro budoucí hledání: soubor ze starého týdne tam může být, ne jen v kořeni).
@@ -156,6 +156,10 @@ Listy: **Teams** (výsledek, sestava skutečnost vs. odhad ESPN a naše CTP, nej
 
 **Formát reportů** (`support_report_excel.py`, platí pro všechny nové reporty): tabulky s víc než 10 sloupci mají u číselných a úzkých sloupců popisek otočený o 90° (zarovnání dolů a vlevo) a vlevo ukotvené jen jméno hráče, pozici a NFL tým (týmové tabulky jen tým). Je-li report otevřený v Excelu, uloží se vedle jako `<název>_<datum_čas>.xlsx`.
 
+**ESPN projekce všech zbývajících týdnů (2026-10-06):** `run_fetch_future_proj.py` (součást `run_refresh_all.py`) uloží do `2_proj_espn_global_w_<aktuální týden>.xlsx` list `pool_proj_future` — celý pool × každý zbývající týden (aktuální..18), `proj_fantasy_pts_published` už podle pravidel naší ligy, u bye týdne bez řádku. Podklad pro predikci na zbytek sezóny v `A_player_card` / `A_players_summary_*` (součet přes týdny dané fáze: základní část do 13, play off 14–16, finále 17–18); starý odhad CTP/17 × zápasy zůstal vedle jako sloupce `*_ctp`. Pozor: ESPN mění týdenní projekci podle soupeře jen o ~±10 %; podíl soupeřovy obrany z dat je navíc málo stabilní (korelace po 4 zápasech s pozdějším zbytkem sezóny 0,17–0,34), proto případná vlastní korekce na soupeře musí být silně zmenšená.
+
+**Formát „karta“ (2026-10-06, platí pro další analytické reporty):** převzato z ručně upraveného `A_player_card_05` — `support_report_excel.write_card_sheet`: bez tmavé hlavičky, tučné popisky otočené o 90°, celočíselné sloupce jako `0` (jen projekční řádek s desetinami), procenta `0%`, ostatní `0.0`, úzké sloupce (~6,5), týmové sloupce mají hlavičku podbarvenou (theme 3, 80 %), klíčové hráčské sloupce buňky (theme 9 / theme 5), zoom 115 %. Karta hráče: `run_analyze_player_card.py --player "<jméno>" --version NN` → `A_player_card_NN_<Jméno>.xlsx` (listy Summary, Rushing, Receiving, Legend); data z play-by-play `1_stats_nflverse_pbp_y_<season>.csv` (`run_fetch_pbp.py`, součást refreshe).
+
 `season_tools/test_*.py` — **181 testů**, `python -m unittest discover -p "test_*.py"` přes `C:\Users\FFUK\anaconda3\envs\my_python\python.exe`. Žádný test nedělá živé síťové volání.
 
 ---
@@ -176,6 +180,7 @@ Listy: **Teams** (výsledek, sestava skutečnost vs. odhad ESPN a naše CTP, nej
 8. `3_news_espn_global_y.xlsx` má 3 trvale prázdné taby (zjištěno 2026-09-29): `transactions_log` je mrtvý duplikát — skutečná data jsou v `5_roster_espn_league_y.xlsx/roster_history_log` (`run_fetch_transactions.py` tam zapisuje, ne sem); `depth_charts_current` a `watchlist_notes` jsou zapomenutý backlog — schéma existuje, žádný `run_*.py` je nikdy nezapisuje. Buď dostavět, nebo smazat ze schématu.
 
 **Nízká priorita:**
+9. **Poznámka (2026-10-06, jen zaznamenáno, neopravovat bez rozhodnutí):** `team_stats.yards_for` v `1_stats_nflverse_global_y_<season>.xlsx` vypadá nadhodnocené — MIN týden 1: 409 vs. 258 čistých yardů z play-by-play (passing + receiving se zjevně sčítají zároveň). Možná to má záměr; analytická karta hráče (`A_player_card_NN.xlsx`) z něj proto nevychází, ale bere elementární data (play-by-play `1_stats_nflverse_pbp_y_<season>.csv`, týdenní hráčské statistiky).
 8. `web_benchmark_current` tab (dormant, kód zachovaný pro budoucí alternativní cestu — duplicitní s `espn_live` polem).
 
 ---
@@ -196,3 +201,4 @@ Zkontrolujte, že žádný `.xlsx` není otevřený v Excelu, než spustíte cok
 ---
 
 *Nahrazuje `FANTASY_2026_LIVE_DRAFT_v2.1.md`, `FANTASY_2026_SEASON_HANDOVER.md`, `SEASON_TOOLS_HANDOVER.md` — přesunuty do `archive_dev_history/` pro detail, co sem záměrně nešel.*
+
