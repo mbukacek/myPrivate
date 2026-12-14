@@ -15,6 +15,7 @@ from support_player_card import (
 )
 from support_player_card_notes import build_soft_comments
 from support_player_card_summary import build_summary_table, get_league_phases
+from support_transform import missing_snap_team_weeks
 
 
 def _read_optional(path: Path, sheet: str, missing_note: str) -> pd.DataFrame | None:
@@ -37,6 +38,25 @@ def future_points_by_player(future: pd.DataFrame | None) -> dict | None:
             for player_id, rows in future.groupby('player_id')}
 
 
+def find_future_table(base_dir: Path, last_played: int) -> pd.DataFrame | None:
+    """The newest filled pool_proj_future. run_fetch_future_proj.py writes it only into the file of ESPN's CURRENT week,
+    which lags the last played week until the week rolls over (e.g. Monday night still to play): the next week's file
+    then exists with an empty tab (schema placeholder). An older file is fine — the summary only sums weeks after
+    last_played."""
+    for week in range(last_played + 1, 0, -1):
+        path = base_dir / f'2_proj_espn_global_w_{week:02d}.xlsx'
+        if not path.exists():
+            continue
+        try:
+            table = pd.read_excel(path, sheet_name='pool_proj_future')
+        except ValueError:   # an older file without the tab
+            continue
+        if len(table):
+            return table
+    print('no filled pool_proj_future in any 2_proj_espn_global_w_NN.xlsx — rest-of-season projection falls back to CTP only (run run_fetch_future_proj.py)')
+    return None
+
+
 def load_card_inputs(base_dir: Path, season: int) -> dict:
     """Every dataframe the card needs, read once. Optional sources are None when their file is missing."""
     stats_path = base_dir / f'1_stats_nflverse_global_y_{season}.xlsx'
@@ -50,6 +70,8 @@ def load_card_inputs(base_dir: Path, season: int) -> dict:
     else:
         print(f'{pbp_path.name} not found (run run_fetch_pbp.py) — play-by-play columns will be blank')
 
+    future_table = find_future_table(base_dir, last_played)
+    player_usage = pd.read_excel(stats_path, sheet_name='player_usage_weekly')
     points = []
     for week in range(1, last_played + 1):
         table = _read_optional(base_dir / f'4_scoring_calc_league_w_{week:02d}.xlsx', 'week_actual_calc', f'week {week} fantasy points missing')
@@ -59,14 +81,15 @@ def load_card_inputs(base_dir: Path, season: int) -> dict:
         'last_played': last_played,
         'player_weekly': player_weekly,
         'game_results': pd.read_excel(stats_path, sheet_name='game_results'),
-        'player_usage': pd.read_excel(stats_path, sheet_name='player_usage_weekly'),
+        'player_usage': player_usage,
+        'missing_snaps': set(missing_snap_team_weeks(player_usage)),
         'pbp': pbp,
         'returns': extract_returns(pbp),
         'rush_plays_with_kneels': extract_rush_plays(pbp, include_kneels=True) if pbp is not None else None,
         'targets': extract_targets(pbp) if pbp is not None else None,
         'projections': _read_optional(upcoming_file, 'pool_proj_current', 'no projection row, owners unknown'),
-        'future_points': future_points_by_player(_read_optional(upcoming_file, 'pool_proj_future',
-                                                                'rest-of-season projection falls back to CTP only (run run_fetch_future_proj.py)')),
+        'future_table': future_table,
+        'future_points': future_points_by_player(future_table),
         'rosters': _read_optional(base_dir / '5_roster_espn_league_y.xlsx', 'current_rosters', 'owners come from the ESPN pool only (bye / IR players show as unknown)'),
         'market_lines': _read_optional(upcoming_file, 'market_lines_current', 'no betting line in soft comments'),
         'injury_log': _read_optional(base_dir / '3_news_espn_global_y.xlsx', 'injury_log', 'soft comments lose the injury log'),
@@ -155,7 +178,9 @@ def build_player_card(inputs: dict, player_id: str, player_name: str, with_comme
     team_by_week = get_team_by_week(player_weekly, player_id)
     identity = build_identity_table(player_name, player_weekly, player_id, inputs['projections'],
                                     compute_roster_rank(player_weekly, inputs['player_usage'], game_results, player_id), inputs['rosters'])
+    snaps_unknown_weeks = {week for week, team in team_by_week.items() if (week, team) in inputs.get('missing_snaps', set())}
     summary = build_summary_table(identity, rushing, receiving, inputs['returns'], gsis_id, team_by_week, _weekly_points(inputs, player_id),
                                   _ctp(inputs, player_id), remaining_games_by_phase(game_results, team_by_week[last_played], last_played),
-                                  (inputs['future_points'] or {}).get(str(player_id)) if inputs['future_points'] is not None else None)
+                                  (inputs['future_points'] or {}).get(str(player_id)) if inputs['future_points'] is not None else None,
+                                  snaps_unknown_weeks)
     return {'rushing': rushing, 'receiving': receiving, 'summary': summary}

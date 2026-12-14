@@ -17,6 +17,10 @@ run_analyze_week_review.py; its player_id comes from nflverse's own players.csv 
 week by run_refresh_all.py — nflverse republishes the in-progress season's file after each game
 day — while past seasons stay a one-time load.
 
+Added 2026-11-03: injury_report_weekly (the official report incl. practice participation) and
+depth_chart_current / depth_chart_changes (QB/RB/WR/TE + KR/PR/PK, rank changes since September),
+both from nflverse; and a warning naming the team-weeks whose snap counts aren't published yet.
+
 Vrstva 1 (static/historical data): a re-run overwrites each tab wholesale (replace_snapshot), it
 does not append+dedup — a completed season's numbers don't change, but if nflverse ever issues a
 retroactive correction, this is what actually picks it up (append+dedup would silently keep the
@@ -33,13 +37,16 @@ from pathlib import Path
 
 from support_ids import build_player_index
 from support_schema import get_league_config
+import pandas as pd
+
 from support_sources import (
-    fetch_espn_player_pool, fetch_nflverse_player_stats, fetch_nflverse_players, fetch_nflverse_schedules,
-    fetch_nflverse_snap_counts, get_espn_credentials, pulled_at_timestamp,
+    fetch_espn_player_pool, fetch_nflverse_depth_charts, fetch_nflverse_injuries, fetch_nflverse_player_stats,
+    fetch_nflverse_players, fetch_nflverse_schedules, fetch_nflverse_snap_counts, get_espn_credentials, pulled_at_timestamp,
 )
 from support_transform import (
-    compute_team_stats, transform_nflverse_to_player_stats_weekly, transform_nflverse_to_player_usage_weekly,
-    transform_schedules_to_game_results,
+    compute_team_stats, missing_snap_team_weeks, transform_nflverse_depth_charts_to_changes,
+    transform_nflverse_depth_charts_to_current, transform_nflverse_injuries_to_report,
+    transform_nflverse_to_player_stats_weekly, transform_nflverse_to_player_usage_weekly, transform_schedules_to_game_results,
 )
 from support_validate import has_blocking_errors, validate_dataframe
 from support_workbook_io import create_workbook, ensure_tabs_exist, replace_snapshot
@@ -51,6 +58,8 @@ STATS_SOURCE_NAME = 'nflverse stats_player_week_<season>.csv'
 SCHEDULE_SOURCE_NAME = 'nflverse schedules/games.csv'
 TEAM_STATS_SOURCE_NAME = 'derived from player_stats_weekly + game_results'
 USAGE_SOURCE_NAME = 'nflverse stats_player_week + snap_counts, players.csv crosswalk'
+INJURIES_SOURCE_NAME = 'nflverse injuries_<season>.csv'
+DEPTH_SOURCE_NAME = 'nflverse depth_charts_<season>.csv'
 
 
 def _write_tab(path: Path, tab: str, normalized) -> None:
@@ -104,6 +113,8 @@ def run(season: int) -> None:
     _write_tab(path, 'player_stats_weekly', player_stats_weekly)
     _write_tab(path, 'game_results', game_results)
     _write_tab(path, 'team_stats', team_stats)
+    _write_injury_report(path, season, nflverse_players, pulled_at)
+    _write_depth_charts(path, season, pulled_at)
 
     try:
         raw_snaps = fetch_nflverse_snap_counts(season)
@@ -112,6 +123,31 @@ def run(season: int) -> None:
         return
     usage = transform_nflverse_to_player_usage_weekly(raw_stats, raw_snaps, nflverse_players, player_index, USAGE_SOURCE_NAME, pulled_at)
     _write_tab(path, 'player_usage_weekly', _dedupe_player_weeks(usage, 'player_usage_weekly'))
+    for week, teams in pd.DataFrame(missing_snap_team_weeks(usage), columns=['week', 'team']).groupby('week')['team']:
+        print(f"[warning] snap counts not published yet for week {week}: {', '.join(sorted(teams))} — offense_pct / st_pct empty "
+              f'for them; re-run run_fetch_hard_stats.py --season {season} in a day or two (Pro Football Reference trails Monday games)')
+
+
+def _write_injury_report(path: Path, season: int, nflverse_players, pulled_at: str) -> None:
+    try:
+        raw_injuries = fetch_nflverse_injuries(season)
+    except urllib.error.HTTPError as error:
+        print(f'no nflverse injury report for {season} ({error}) — injury_report_weekly not written')
+        return
+    _write_tab(path, 'injury_report_weekly', transform_nflverse_injuries_to_report(raw_injuries, nflverse_players, season, INJURIES_SOURCE_NAME, pulled_at))
+
+
+def _write_depth_charts(path: Path, season: int, pulled_at: str) -> None:
+    try:
+        raw_depth = fetch_nflverse_depth_charts(season)
+    except urllib.error.HTTPError as error:
+        print(f'no nflverse depth charts for {season} ({error}) — depth_chart_current / depth_chart_changes not written')
+        return
+    if 'dt' not in raw_depth.columns:   # seasons before 2025 use nflverse's older weekly format
+        print(f'nflverse depth charts for {season} are in the old weekly format — depth_chart_current / depth_chart_changes not written')
+        return
+    _write_tab(path, 'depth_chart_current', transform_nflverse_depth_charts_to_current(raw_depth, season, DEPTH_SOURCE_NAME, pulled_at))
+    _write_tab(path, 'depth_chart_changes', transform_nflverse_depth_charts_to_changes(raw_depth, season, DEPTH_SOURCE_NAME, pulled_at))
 
 
 def main() -> None:

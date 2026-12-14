@@ -1,12 +1,14 @@
 ﻿"""Tests for support_player_card_summary.py and the return helpers of support_player_card.py — pure logic."""
+import tempfile
 import unittest
+from pathlib import Path
 
 import pandas as pd
 
 from support_player_card import (
     build_identity_table, compute_roster_rank, count_remaining_games, extract_returns, get_team_by_week, reconcile_returns, return_counts,
 )
-from support_player_card_loader import select_players
+from support_player_card_loader import find_future_table, select_players
 from support_player_card_summary import build_summary_table, get_league_phases, get_summary_columns, get_summary_styles
 
 
@@ -203,6 +205,11 @@ class SummaryTableTests(unittest.TestCase):
         self.assertAlmostEqual(self.row['player_carry_share_avg_last3'], (0.6 + 0 + 0.5) / 3)
         self.assertAlmostEqual(self.row['player_snap_pct_avg_last3'], (0.8 + 0 + 0.6) / 3)
         self.assertAlmostEqual(self.row['player_rec_yd_avg_last3'], 80 / 3)
+
+    def test_unpublished_snap_week_is_left_out_not_counted_as_zero(self):
+        row = build_summary_table(self.identity, self.rushing, self.receiving, self.returns, 'g1', self.team_by_week,
+                                  {}, None, {'regular': 0, 'playoff': 0, 'final': 0}, snaps_unknown_weeks={2}).iloc[0]
+        self.assertAlmostEqual(row['player_snap_pct_avg_last3'], (0.8 + 0.6) / 2)
         self.assertAlmostEqual(self.row['player_rec_td_sum_last3'], 1.0)
         self.assertAlmostEqual(self.row['player_target_share_avg_last3'], 0.45 / 3)
 
@@ -241,6 +248,28 @@ class SummaryTableTests(unittest.TestCase):
         self.assertTrue(pd.isna(row['player_returns_sum_last3']))
         self.assertTrue(pd.isna(row['fantasy_pts_ros_regular_ctp']))
         self.assertEqual(row['fantasy_pts_total'], 0.0)
+
+
+class FutureTableTests(unittest.TestCase):
+    """Regression 2026-10-26: with Monday night of week 7 still to play ESPN's current week was 7, so pool_proj_future
+    sat in the w_07 file while w_08 had only the empty schema tab — every rest-of-season projection came out blank."""
+
+    def _write(self, folder, week, rows):
+        with pd.ExcelWriter(Path(folder) / f'2_proj_espn_global_w_{week:02d}.xlsx') as writer:
+            pd.DataFrame(rows, columns=['player_id', 'week', 'proj_fantasy_pts_published']).to_excel(writer, sheet_name='pool_proj_future', index=False)
+
+    def test_skips_an_empty_tab_of_the_next_week_and_takes_the_newest_filled_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self._write(folder, 6, [('1', 6, 1.0)])
+            self._write(folder, 7, [('1', 7, 5.0), ('1', 8, 6.0)])
+            self._write(folder, 8, [])
+            table = find_future_table(Path(folder), last_played=7)
+            self.assertEqual(sorted(table['week']), [7, 8])
+
+    def test_none_when_no_file_has_projections(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self._write(folder, 8, [])
+            self.assertIsNone(find_future_table(Path(folder), last_played=7))
 
 
 if __name__ == '__main__':

@@ -41,6 +41,8 @@ from support_free_agent_model import (
 )
 from support_league_scoring_model import build_scoring_table
 from support_report_excel import read_optional_tab, save_report_workbook, write_report_sheet
+from support_role_check import build_role_check_rows, get_role_flag_legend
+from support_role_check_loader import load_role_context
 from support_schema import get_league_config
 from support_sources import (
     fetch_espn_bye_weeks, fetch_espn_league_scoring_items, fetch_espn_transaction_rules, fetch_espn_team_rosters, fetch_espn_week_player_pool,
@@ -85,6 +87,31 @@ def _latest_usage_by_id(season: int) -> dict:
     usage = usage[usage['offense_pct'].notna() | usage['target_share'].notna()]
     latest = usage.drop_duplicates('player_id', keep='last')
     return {str(record['player_id']): record for record in latest.to_dict('records')}
+
+
+ROLE_COLUMNS = ['declared_role', 'role_flags', 'xfp_l3', 'offense_no_td_l4', 'floor_l6', 'median_l6', 'ceiling_l6', 'kr_by_game', 'pr_by_game', 'targets_by_game']
+
+
+def _role_check(our_roster: pd.DataFrame, evaluated: pd.DataFrame, week: int, season: int) -> pd.DataFrame:
+    """support_role_check rows for our RB/WR/TE and every evaluated candidate (2026-11-25): the
+    declared-vs-real role, xFP and TD dependence next to ESPN's projection of the target week."""
+    players = pd.concat([our_roster.assign(_ours=True), evaluated.assign(_ours=False)], ignore_index=True)
+    players = players.assign(player_id=players['player_id'].astype(str)).drop_duplicates('player_id')
+    context = load_role_context(BASE_DIR, season)
+    rows = build_role_check_rows(players[['player_id', 'player_name', 'pos', 'nfl_team']], context['history'], context['declared'],
+                                 context['rates'], context['point_values'], week, dict(zip(players['player_id'], players['week_proj_pts'])))
+    ours = dict(zip(players['player_id'], players['_ours']))
+    rows.insert(3, 'our_player', rows['player_id'].map(ours).fillna(False))
+    value = dict(zip(evaluated['player_id'].astype(str), evaluated['rank_score']))
+    rows['_value'] = rows['player_id'].map(value).fillna(rows['espn_proj']).fillna(0)
+    return rows.sort_values(['our_player', '_value'], ascending=False).drop(columns='_value').reset_index(drop=True)
+
+
+def _with_role(df: pd.DataFrame, role_rows: pd.DataFrame) -> pd.DataFrame:
+    if 'player_id' not in df.columns or len(role_rows) == 0:
+        return df
+    extra = role_rows[['player_id'] + ROLE_COLUMNS]
+    return df.assign(player_id=df['player_id'].astype(str)).merge(extra, on='player_id', how='left')
 
 
 def _load_notes(week: int) -> pd.DataFrame:
@@ -132,7 +159,12 @@ def _legend() -> pd.DataFrame:
         ('roster_locked', 'hráč je v transakčním týdnu zamčený (jeho zápas už začal): náš hráč nejde pustit, volný hráč je na waiveru'),
         ('best_drop_now / lineup_gain_ros_now', 'nejlepší tah jen s hráči, které jde pustit HNED (nezamčení); best_drop_ros ukazuje ideální tah bez ohledu na zámky'),
         ('verdict', 'automatický závěr: dlouhodobé zlepšení (≥ +1 b./zápas), streamovací tip (≥ +3 b. v týdnu), okrajové zlepšení, pojistka, bez přínosu'),
-    ]
+        ('declared_role / role_flags (od 25. 11.)', 'role podle depth chartu proti realitě posledních 3 zápasů; flagy viz list Role_Check a níže'),
+        ('xfp_l3', 'body za příležitosti (targety, běhy, returny) při ligově průměrné efektivitě, průměr posledních 3 zápasů — nezávislé na štěstí s TD'),
+        ('offense_no_td_l4', 'body z útoku bez TD a bez returnů za poslední 4 zápasy na zápas — „kolik dá, když nedá TD“'),
+        ('floor_l6 / median_l6 / ceiling_l6', '20. / 50. / 80. percentil bodů za posledních 6 zápasů'),
+        ('kr_by_game / pr_by_game / targets_by_game', 'skutečné kick returny / punt returny / targety v posledních 3 zápasech (play-by-play), starší vlevo'),
+    ] + [(code, f'{phrase} — {rule}') for code, (phrase, rule) in get_role_flag_legend().items()]
     return pd.DataFrame([{'column': column, 'rule': rule} for column, rule in rows])
 
 
@@ -181,10 +213,11 @@ def run(requested_week: int | None, top_n: int) -> None:
     evaluated = evaluate_candidates(candidates, our_roster, week, waiver_rank, team_count, now_utc, summary_by_pos)
     evaluated = attach_fit(evaluated, our_roster, week, playoff_weeks)
 
+    role_rows = _role_check(our_roster, evaluated, week, config['season'])
     notes = _load_notes(week)
-    recommendations = _apply_player_notes(build_recommendations(evaluated), notes)
-    free_agent_focus = _apply_player_notes(build_free_agent_focus(evaluated), notes)
-    roster_rows = _apply_player_notes(build_roster_rows(our_roster, evaluated, playoff_weeks), notes)
+    recommendations = _with_role(_apply_player_notes(build_recommendations(evaluated), notes), role_rows)
+    free_agent_focus = _with_role(_apply_player_notes(build_free_agent_focus(evaluated), notes), role_rows)
+    roster_rows = _with_role(_apply_player_notes(build_roster_rows(our_roster, evaluated, playoff_weeks), notes), role_rows)
     ir_options = build_ir_options(our_roster)
     bye_calendar = build_bye_calendar(our_roster, playoff_weeks)
     entry_thresholds = build_entry_thresholds(our_roster)
@@ -264,6 +297,7 @@ def run(requested_week: int | None, top_n: int) -> None:
     write_report_sheet(wb, 'Doporučení', recommendations, freeze='C2', delta_columns=DELTA_COLUMNS)
     write_report_sheet(wb, 'Volní hráči', free_agent_focus, freeze='C2', delta_columns=DELTA_COLUMNS)
     write_report_sheet(wb, 'Naše soupiska', roster_rows, freeze='B2', delta_columns=('last_week_delta',))
+    write_report_sheet(wb, 'Role_Check', role_rows.head(80), freeze='D2')
     write_report_sheet(wb, 'Bye týdny', bye_calendar, freeze='B2', delta_columns=('delta_vs_full',))
     write_report_sheet(wb, 'Pozice', position_summary, freeze='A2')
     for pos, sheet_name in POSITION_SHEETS:

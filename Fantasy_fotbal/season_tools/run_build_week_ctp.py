@@ -45,6 +45,16 @@ PROJ_FILE_PREFIX = '2_proj_espn_global_w'
 CTP_FILE_PREFIX = '4_scoring_calc_league_w'
 
 
+def one_row_per_player(week_proj_current: pd.DataFrame, current_rosters: pd.DataFrame) -> pd.DataFrame:
+    """week_proj_current lists a player once per fantasy team that had him in this scoring period — twice when he
+    changed teams mid-week (2026-11-06: Jadarian Price dropped by us on waivers, picked up by Champa Bay after the
+    Thursday game). The CTP is per player: keep the row of the team that holds him now, else the last one."""
+    owner = current_rosters.assign(player_id=current_rosters['player_id'].astype(str)).set_index('player_id')['team']
+    rows = week_proj_current.assign(_current=[owner.get(str(pid)) == team for pid, team in zip(week_proj_current['player_id'], week_proj_current['team'])])
+    rows = rows.sort_values('_current').drop_duplicates(subset=['player_id'], keep='last')
+    return rows.drop(columns='_current').sort_index()
+
+
 def run() -> None:
     swid, espn_s2 = get_espn_credentials()
     if not swid or not espn_s2:
@@ -70,7 +80,8 @@ def run() -> None:
     points_by_abbr = build_points_by_abbr(raw_scoring_settings)
     as_of_date = pulled_at_timestamp()[:10]
 
-    offense_rows = build_week_ctp_rows(week_proj_current, fumble_point_value, return_point_rates, as_of_date)
+    current_rosters = read_tab(BASE_DIR / '5_roster_espn_league_y.xlsx', 'current_rosters')
+    offense_rows = build_week_ctp_rows(one_row_per_player(week_proj_current, current_rosters), fumble_point_value, return_point_rates, as_of_date)
 
     # K/D-ST need the FULL raw breakdown (madeFieldGoalsFromUnder40, defensiveSacks, ...), which
     # 2_proj_espn_global_w_<week>.xlsx's offense-only schema doesn't carry — a second live pull,

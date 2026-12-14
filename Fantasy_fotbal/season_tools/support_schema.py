@@ -196,6 +196,34 @@ def _stats_nflverse_year_schema() -> dict:
                 'target_share', 'air_yards_share', 'wopr', 'receiving_air_yards', 'source', 'pulled_at',
             ],
         },
+        # The official weekly injury report (added 2026-11-03): practice participation (DNP / Limited / Full)
+        # next to the game status — ESPN's injury_log only has the status. Keyed by gsis_id: defenders
+        # without an ESPN id still belong here (player_id empty for them).
+        'injury_report_weekly': {
+            'write_mode': 'snapshot',
+            'primary_key': ['gsis_id', 'week'],
+            'columns': [
+                'player_id', 'gsis_id', 'player_name', 'pos', 'team', 'season', 'week',
+                'report_status', 'report_injury', 'practice_status', 'practice_injury', 'source', 'pulled_at',
+            ],
+        },
+        # Depth chart (added 2026-11-03), fantasy-relevant positions only (QB/RB/FB/WR/TE + KR/PR/PK).
+        # _current = the latest daily snapshot; _changes = every rank change since the season start,
+        # rebuilt wholesale from nflverse's full daily history each run (change: initial / new / up /
+        # down / removed) — "who returns kicks now" without waiting for play-by-play.
+        'depth_chart_current': {
+            'write_mode': 'snapshot',
+            'primary_key': ['team', 'pos_abb', 'gsis_id'],
+            'columns': ['depth_date', 'team', 'pos_abb', 'pos_rank', 'player_id', 'gsis_id', 'player_name', 'source', 'pulled_at'],
+        },
+        'depth_chart_changes': {
+            'write_mode': 'snapshot',
+            'primary_key': ['depth_date', 'team', 'pos_abb', 'gsis_id'],
+            'columns': [
+                'depth_date', 'team', 'pos_abb', 'gsis_id', 'player_id', 'player_name',
+                'pos_rank', 'prev_rank', 'change', 'source', 'pulled_at',
+            ],
+        },
         '_sources_log': {
             'write_mode': 'append',
             'primary_key': ['source_name', 'last_pulled_at'],

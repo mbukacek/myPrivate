@@ -29,7 +29,10 @@ NFLVERSE_SNAP_COUNTS_URL_TEMPLATE = 'https://github.com/nflverse/nflverse-data/r
 NFLVERSE_PBP_URL_TEMPLATE = 'https://github.com/nflverse/nflverse-data/releases/download/pbp/play_by_play_{season}.csv'
 NFLVERSE_PLAYERS_URL ='https://github.com/nflverse/nflverse-data/releases/download/players/players.csv'
 NFLVERSE_SCHEDULES_URL = 'https://github.com/nflverse/nflverse-data/releases/download/schedules/games.csv'
+NFLVERSE_INJURIES_URL_TEMPLATE = 'https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_{season}.csv'
+NFLVERSE_DEPTH_CHARTS_URL_TEMPLATE = 'https://github.com/nflverse/nflverse-data/releases/download/depth_charts/depth_charts_{season}.csv'
 ESPN_INJURIES_URL = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/injuries'
+ESPN_ATHLETE_URL_TEMPLATE = 'https://site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/{player_id}'
 ESPN_SCOREBOARD_URL = 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard'
 ESPN_PLAYER_CARD_URL_TEMPLATE = 'https://www.espn.com/nfl/player/_/id/{player_id}'
 OFFENSE_POSITIONS = ('QB', 'RB', 'WR', 'TE')
@@ -676,6 +679,20 @@ def fetch_nflverse_snap_counts(season: int) -> pd.DataFrame:
     return pd.read_csv(NFLVERSE_SNAP_COUNTS_URL_TEMPLATE.format(season=season), low_memory=False)
 
 
+def fetch_nflverse_injuries(season: int) -> pd.DataFrame:
+    """The official weekly NFL injury report for one season (nflverse, keyed by gsis_id): game status
+    (report_status) AND practice participation (practice_status: Did Not Participate / Limited / Full) —
+    the practice part ESPN's injury feed lacks. One row per player-week, the week's latest report."""
+    return pd.read_csv(NFLVERSE_INJURIES_URL_TEMPLATE.format(season=season), low_memory=False)
+
+
+def fetch_nflverse_depth_charts(season: int) -> pd.DataFrame:
+    """Daily depth-chart snapshots for one season (nflverse, scraped from ESPN; dt = snapshot time),
+    every position incl. special teams (KR / PR / PK), with espn_id and gsis_id. The whole history
+    since the offseason comes back each time (~700k rows by November)."""
+    return pd.read_csv(NFLVERSE_DEPTH_CHARTS_URL_TEMPLATE.format(season=season), low_memory=False)
+
+
 def fetch_nflverse_play_by_play(season: int) -> pd.DataFrame:
     """Every play of one NFL season (all ~370 nflverse columns, no filtering — rushing, passing air
     yards, returns, kicks... are all derived from this one table later), public nflverse-data release."""
@@ -807,8 +824,34 @@ def _extract_espn_athlete_id(athlete: dict) -> str:
     return ''
 
 
+def parse_espn_injury_entry(entry: dict) -> dict:
+    """One ESPN injury entry (league feed or athlete endpoint) -> the fields we keep.
+
+    Fixed 2026-12-08: the body part, the ESPN return date and the long comment used to be dropped —
+    'injury_type' held the STATUS word ('questionable'), expected_return was always empty and the
+    long comment (where e.g. "Dike will be sidelined for the rest of the 2026 season" lives) was
+    lost whenever a short comment existed. The real data sits in entry['details']: type (body part,
+    e.g. 'Knee - MCL'), detail ('Surgery', 'Soreness'), side and returnDate."""
+    details = entry.get('details') or {}
+    body_part = details.get('type')
+    detail = details.get('detail')
+    if body_part and detail and detail != 'Not Specified':
+        body_part = f'{body_part} ({detail})'
+    return_date = details.get('returnDate')
+    return {
+        'status': entry.get('status'),
+        'injury_type': body_part or (entry.get('type') or {}).get('description'),
+        'expected_return': str(return_date)[:10] if return_date else None,
+        'report_date': entry.get('date'),
+        'note': entry.get('shortComment'),
+        'long_note': entry.get('longComment'),
+    }
+
+
 def fetch_espn_injuries() -> pd.DataFrame:
-    """League-wide current injury report from ESPN's public site API (no auth)."""
+    """League-wide current injury report from ESPN's public site API (no auth). NOTE: a player can
+    silently drop out of this feed while still injured (Puka Nacua, IR + MCL surgery 2026-11-22,
+    was absent by 2026-12-08) — fetch_espn_athlete_injury covers those."""
     response = requests.get(ESPN_INJURIES_URL, timeout=30)
     response.raise_for_status()
     payload = response.json()
@@ -822,12 +865,31 @@ def fetch_espn_injuries() -> pd.DataFrame:
                 'espn_athlete_id': _extract_espn_athlete_id(athlete),
                 'player_name': athlete.get('displayName'),
                 'team': team_abbr,
-                'status': entry.get('status'),
-                'injury_type': (entry.get('type') or {}).get('description'),
-                'report_date': entry.get('date'),
-                'note': entry.get('shortComment') or entry.get('longComment'),
+                **parse_espn_injury_entry(entry),
             })
     return pd.DataFrame(rows)
+
+
+def parse_espn_athlete_injury(payload: dict, player_id: str) -> dict | None:
+    """The athlete endpoint (ESPN_ATHLETE_URL_TEMPLATE) -> one row shaped like fetch_espn_injuries'
+    rows from the athlete's most recent injury entry, or None when ESPN lists no injury."""
+    athlete = payload.get('athlete', payload) or {}
+    injuries = athlete.get('injuries') or []
+    if not injuries:
+        return None
+    latest = sorted(injuries, key=lambda e: str(e.get('date') or ''))[-1]
+    row = parse_espn_injury_entry(latest)
+    row['report_date'] = str(row['report_date'])[:16] + 'Z' if row['report_date'] else None   # '2026-11-22T01:25:00.000+00:00' -> feed format
+    return {'espn_athlete_id': str(player_id), 'player_name': athlete.get('displayName'),
+            'team': (athlete.get('team') or {}).get('abbreviation'), **row}
+
+
+def fetch_espn_athlete_injury(player_id: str) -> dict | None:
+    """Single-player injury from ESPN's athlete endpoint (no auth) — used for players who dropped
+    out of the league feed while their last known status was still not ACTIVE."""
+    response = requests.get(ESPN_ATHLETE_URL_TEMPLATE.format(player_id=player_id), timeout=20)
+    response.raise_for_status()
+    return parse_espn_athlete_injury(response.json(), player_id)
 
 
 def read_manual_import(path: str, column_map: dict) -> pd.DataFrame:

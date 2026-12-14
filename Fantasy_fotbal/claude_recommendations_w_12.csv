@@ -1,0 +1,17 @@
+player_name,recommendation,reason,post_mortem
+Josh Allen,START,"QB1, hraje pa 27.11. 02:20 (uzaverka)",
+Javonte Williams,START,"RB1 DAL, hraje ct 26.11. 22:30",
+Dylan Laube,START,"RETURNER, KR1 6 KR v T11",
+Kyren Williams,START,"RB1, ESPN 13,7, median 9,3",
+Jaylen Wright,BENCH,"zmena 26.11.: v T11 delil kickoffy s K. Allenem 3:3 (puvodne START: xFP 13,1, floor 8,9)",
+Ollie Gordon II,BENCH,"RB1 MIA, ale median 9,2 a floor 6,7; ESPN ho v T9-11 precenovala (6,4/11,5/6,7)",
+Chimere Dike,START,"RETURNER KR1/PR1, median 17,6",
+Zavion Thomas,START,"RETURNER KR1, floor 9,2, hraje ct 26.11. 19:00",
+KaVontae Turpin,START,"RETURNER, 5 KR + 2 PR v T11, hraje ct 26.11. 22:30",
+Xavier Hutchinson,BENCH,"TD_DEPENDENT + TARGETS_FALLING, utok bez TD 3,2",
+Barion Brown,BENCH,"RETURNER ale ESPN 8,2",
+Anthony Tyus III,START,"zmena 26.11.: FLEX misto Wrighta; KR 4-4-5 bez sdileni, TB kope 4,9 returnu/zapas (nejvic v lize), floor 9,2","7,2 b. jen 3 KR; uzivatel nechal Gordona (11,3) - spravne; prostredi soupere nezarucuje pocet returnu"
+Christian Watson,BENCH,"TARGETS_FALLING; T12 (st) 12,5 b., otres mozku",
+Xavier Gipson,BENCH,"pokud pridan: KR1/PR1 NYG, jen 1 zapas dat",
+Bengals D/ST,START,"nejlepsi prumer 20,1",
+Ka'imi Fairbairn,START,K,

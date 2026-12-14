@@ -107,6 +107,36 @@ def _first_present(source_row: pd.Series, candidate_cols: tuple):
     return None
 
 
+def _clean_text(value):
+    if value is None or (isinstance(value, float) and pd.isna(value)) or str(value).strip() == '':
+        return None
+    return str(value).strip()
+
+
+def _join_notes(short, long):
+    """'short || long' — the long comment only when it adds something (ESPN often repeats the
+    status word, e.g. short = long = 'out')."""
+    short, long = _clean_text(short), _clean_text(long)
+    if long and long != short:
+        return f'{short} || {long}' if short else long
+    return short
+
+
+def select_injured_missing_from_feed(feed_ids, injury_log: pd.DataFrame, rostered_ids) -> list:
+    """Rostered (fantasy league) players whose most recent injury_log status is NOT 'ACTIVE' but who
+    are absent from today's ESPN league injury feed — the feed drops players silently (Puka Nacua
+    after his 2026-11-22 MCL surgery), so for these the athlete endpoint must be asked directly.
+    Returns their player_ids as strings, sorted."""
+    if injury_log is None or len(injury_log) == 0:
+        return []
+    log = injury_log.dropna(subset=['player_id']).assign(player_id=lambda f: f['player_id'].astype(str).str.split('.').str[0])
+    latest = log.sort_values('report_date').drop_duplicates('player_id', keep='last')
+    not_active = set(latest.loc[latest['status'].astype(str).str.upper() != 'ACTIVE', 'player_id'])
+    feed = {str(i) for i in feed_ids if i}
+    rostered = {str(i) for i in rostered_ids}
+    return sorted((not_active & rostered) - feed)
+
+
 def transform_espn_injuries_to_injury_log(
     raw_injuries: pd.DataFrame, player_index: pd.DataFrame, start_log_id: int, source_name: str,
 ) -> pd.DataFrame:
@@ -117,6 +147,10 @@ def transform_espn_injuries_to_injury_log(
     complete than resolving through the Sleeper crosswalk (Sleeper's own espn_id field only
     covers roughly half of active players, missing even clear starters like Trey McBride).
     The Sleeper-based resolver is only a fallback for the rare row without an extracted id.
+
+    Since 2026-12-08 expected_return carries ESPN's own return date (details.returnDate) and note
+    joins the short and the long comment (' || '), so the material news ("out for the season",
+    "4-5 months after surgery") is not lost when only the long comment states it.
     """
     fallback_resolved = resolve_player_ids(raw_injuries, player_index, name_col='player_name', team_col='team')
 
@@ -133,9 +167,9 @@ def transform_espn_injuries_to_injury_log(
             'report_date': source_row.get('report_date'),
             'status': (source_row.get('status') or '').upper() or None,
             'injury_type': source_row.get('injury_type'),
-            'expected_return': None,
+            'expected_return': _clean_text(source_row.get('expected_return')),
             'source': source_name,
-            'note': source_row.get('note'),
+            'note': _join_notes(source_row.get('note'), source_row.get('long_note')),
         })
         next_id += 1
     return pd.DataFrame(rows)
@@ -725,6 +759,93 @@ def transform_nflverse_to_player_usage_weekly(
     return pd.DataFrame(rows)
 
 
+def missing_snap_team_weeks(usage: pd.DataFrame) -> list:
+    """[(week, team)] whose players have stats but no snap counts at all — nflverse's snap counts (from
+    Pro Football Reference) trail the stats by a day or two, so a Monday-night game is usually missing
+    right after the week ends."""
+    by_team_week = usage.groupby(['week', 'team'])['offense_pct'].apply(lambda shares: shares.notna().any())
+    return [(int(week), team) for (week, team), has_snaps in by_team_week.items() if not has_snaps]
+
+
+def transform_nflverse_injuries_to_report(
+    raw_injuries: pd.DataFrame, nflverse_players: pd.DataFrame, season: int, source_name: str, pulled_at: str,
+) -> pd.DataFrame:
+    """nflverse injuries_<season>.csv (support_sources.fetch_nflverse_injuries) -> injury_report_weekly,
+    regular season only. player_id is the ESPN id from nflverse's players.csv (gsis_id -> espn_id)."""
+    espn_by_gsis = {row['gsis_id']: _normalize_espn_id(row['espn_id']) for _, row in nflverse_players.iterrows()
+                    if not is_missing_value(row['gsis_id'])}
+    reports = raw_injuries[(raw_injuries['season'] == season) & (raw_injuries['game_type'] == 'REG')]
+    reports = reports.dropna(subset=['gsis_id']).drop_duplicates(subset=['gsis_id', 'week'], keep='last')
+    return pd.DataFrame({
+        'player_id': reports['gsis_id'].map(espn_by_gsis),
+        'gsis_id': reports['gsis_id'],
+        'player_name': reports['full_name'],
+        'pos': reports['position'],
+        'team': reports['team'],
+        'season': season,
+        'week': reports['week'].astype(int),
+        'report_status': reports['report_status'],
+        'report_injury': reports['report_primary_injury'],
+        'practice_status': reports['practice_status'],
+        'practice_injury': reports['practice_primary_injury'],
+        'source': source_name,
+        'pulled_at': pulled_at,
+    }).reset_index(drop=True)
+
+
+def get_depth_chart_positions() -> list:
+    return ['QB', 'RB', 'FB', 'WR', 'TE', 'KR', 'PR', 'PK']
+
+
+def _daily_depth_charts(raw_depth: pd.DataFrame, season: int) -> pd.DataFrame:
+    """Fantasy positions, one snapshot per day (the day's last) from the season's September on, one
+    row per (day, team, pos_abb, player) — the best rank when a player fills several slots (WR)."""
+    charts = raw_depth[raw_depth['pos_abb'].isin(get_depth_chart_positions()) & raw_depth['gsis_id'].notna()].copy()
+    charts['depth_date'] = charts['dt'].str[:10]
+    charts = charts[charts['depth_date'] >= f'{season}-09-01']
+    last_snapshot = charts.groupby('depth_date')['dt'].transform('max')
+    charts = charts[charts['dt'] == last_snapshot]
+    charts = charts.sort_values('pos_rank').drop_duplicates(subset=['depth_date', 'team', 'pos_abb', 'gsis_id'])
+    charts['player_id'] = charts['espn_id'].map(_normalize_espn_id)
+    return charts.sort_values(['depth_date', 'team', 'pos_abb', 'pos_rank']).reset_index(drop=True)
+
+
+def transform_nflverse_depth_charts_to_current(raw_depth: pd.DataFrame, season: int, source_name: str, pulled_at: str) -> pd.DataFrame:
+    """nflverse depth_charts_<season>.csv -> depth_chart_current (the latest day only)."""
+    daily = _daily_depth_charts(raw_depth, season)
+    latest = daily[daily['depth_date'] == daily['depth_date'].max()] if len(daily) else daily
+    return latest.assign(pos_rank=latest['pos_rank'].astype(int), source=source_name, pulled_at=pulled_at)[
+        ['depth_date', 'team', 'pos_abb', 'pos_rank', 'player_id', 'gsis_id', 'player_name', 'source', 'pulled_at']
+    ].reset_index(drop=True)
+
+
+def transform_nflverse_depth_charts_to_changes(raw_depth: pd.DataFrame, season: int, source_name: str, pulled_at: str) -> pd.DataFrame:
+    """nflverse depth_charts_<season>.csv -> depth_chart_changes: day by day, every (team, pos_abb, player)
+    whose rank differs from the previous day's — 'initial' on the first day, then 'new' (not listed
+    before), 'up' / 'down' (rank moved) or 'removed' (gone from that position; pos_rank empty)."""
+    daily = _daily_depth_charts(raw_depth, season)
+    rows = []
+    previous = {}
+    for day_index, (depth_date, day) in enumerate(daily.groupby('depth_date', sort=True)):
+        current = {(row['team'], row['pos_abb'], row['gsis_id']): row for _, row in day.iterrows()}
+        for key, row in current.items():
+            rank = int(row['pos_rank'])
+            before = previous.get(key)
+            prev_rank = int(before['pos_rank']) if before is not None else None
+            if prev_rank == rank:
+                continue
+            change = 'initial' if day_index == 0 else 'new' if prev_rank is None else 'up' if rank < prev_rank else 'down'
+            rows.append({'depth_date': depth_date, 'team': key[0], 'pos_abb': key[1], 'gsis_id': key[2], 'player_id': row['player_id'],
+                         'player_name': row['player_name'], 'pos_rank': rank, 'prev_rank': prev_rank, 'change': change})
+        for key in previous.keys() - current.keys():
+            before = previous[key]
+            rows.append({'depth_date': depth_date, 'team': key[0], 'pos_abb': key[1], 'gsis_id': key[2], 'player_id': before['player_id'],
+                         'player_name': before['player_name'], 'pos_rank': None, 'prev_rank': int(before['pos_rank']), 'change': 'removed'})
+        previous = current
+    columns = ['depth_date', 'team', 'pos_abb', 'gsis_id', 'player_id', 'player_name', 'pos_rank', 'prev_rank', 'change']
+    return pd.DataFrame(rows, columns=columns).assign(source=source_name, pulled_at=pulled_at)
+
+
 def transform_schedules_to_game_results(
     raw_schedules: pd.DataFrame, source_name: str, pulled_at: str,
 ) -> pd.DataFrame:
@@ -816,3 +937,27 @@ def transform_espn_transactions_to_roster_history_log(
         })
         next_id += 1
     return pd.DataFrame(rows)
+
+
+def _transaction_keys(rows: pd.DataFrame) -> pd.Series:
+    """date|team|action|player_id — player_id through _normalize_espn_id so 123, '123' and 123.0 match."""
+    player_ids = rows['player_id'].map(_normalize_espn_id).astype(str)
+    return rows['date'].astype(str) + '|' + rows['team'].astype(str) + '|' + rows['action'].astype(str) + '|' + player_ids
+
+
+def drop_logged_transactions(fetched: pd.DataFrame, logged: pd.DataFrame) -> pd.DataFrame:
+    """The fetched roster_history_log rows not logged yet (repeats within the fetch dropped too). The tab's
+    primary key is log_id alone, so append_rows can't recognise a re-fetched transaction — ESPN's recent
+    activity window returns the same ~100 entries run after run, and every run used to append them
+    again under new log_ids. A transaction's real identity is date + team + action + player_id."""
+    fetched = fetched[~_transaction_keys(fetched).duplicated()]
+    if len(logged) == 0:
+        return fetched.reset_index(drop=True)
+    return fetched[~_transaction_keys(fetched).isin(set(_transaction_keys(logged)))].reset_index(drop=True)
+
+
+def dedupe_transaction_log(logged: pd.DataFrame) -> pd.DataFrame:
+    """roster_history_log without repeated transactions — the earliest log_id of each kept (one-off
+    clean-up of the duplicates written before drop_logged_transactions existed)."""
+    ordered = logged.sort_values('log_id')
+    return ordered[~_transaction_keys(ordered).duplicated()].reset_index(drop=True)

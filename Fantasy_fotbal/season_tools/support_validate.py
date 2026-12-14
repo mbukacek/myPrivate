@@ -17,6 +17,7 @@ def get_injury_status_values() -> set:
     return {
         'ACTIVE', 'QUESTIONABLE', 'DOUBTFUL', 'OUT', 'IR', 'INJURED RESERVE',
         'PUP', 'EXEMPT', 'SUSPENSION', 'PROBABLE', 'DAY-TO-DAY',
+        'RESERVE-RET',  # reserve/retired list — first seen 2026-10-13 (Lane Johnson, PHI)
     }
 
 

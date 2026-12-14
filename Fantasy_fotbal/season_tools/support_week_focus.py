@@ -42,10 +42,36 @@ _ET_WEEKDAY_TO_SLATE = {3: 'THU', 4: 'FRI', 5: 'SAT', 0: 'MON'}  # Tue/Wed/Sun s
 def get_report_columns() -> list:
     stat_columns = [f'proj_{metric}' for metric in get_stat_metric_columns() if metric not in _EXCLUDED_STAT_METRICS]
     return (
-        ['player_name', 'pos', 'lineup_slot', 'role_note', 'nfl_team', 'jersey', 'opponent', 'kickoff_prg', 'injury_status', 'proj_fantasy_pts']
+        ['player_name', 'pos', 'lineup_slot', 'role_note', 'nfl_team', 'jersey', 'opponent', 'kickoff_prg', 'injury_status', 'injury_detail', 'practice',
+         'returner_depth', 'proj_fantasy_pts']
+        + get_role_columns()
         + stat_columns
-        + ['last_wk_snap_pct', 'focus_note']
+        + ['last_wk_snap_pct', 'focus_note', 'lock_note', 'role_verdict']
     )
+
+
+def get_role_columns() -> list:
+    """support_role_check fields copied onto the Focus sheet next to ESPN's projection (2026-11-25):
+    declared role vs flags, opportunity-based xFP, offense points without TDs and the last-6 range —
+    what to compare BEFORE trusting a projection or a depth chart."""
+    return ['declared_role', 'role_flags', 'xfp_l3', 'offense_no_td_l4', 'floor_l6', 'median_l6', 'ceiling_l6']
+
+
+_RISKY_ROLE_FLAGS = ('TD_DEPENDENT', 'ROLE_MISMATCH', 'RETURN_ROLE_LOST', 'TARGETS_FALLING', 'SMALL_SAMPLE', 'BACK_FROM_ABSENCE')
+
+
+def build_lock_note(slate_day, kickoff_prg, role_flags) -> str | None:
+    """Early-lock warning (2026-11-25): a Thursday/Friday/Saturday player locks at his own kickoff
+    (rosterLocktimeType INDIVIDUAL_GAME) — start/sit and drop decisions for him are due days earlier
+    than for the Sunday slate, with less information. Paired with a risky role, prefer the proven
+    role (Hutchinson, Thu 2026-11-19, over the returner Turpin cost 22 points)."""
+    if slate_day not in ('THU', 'FRI', 'SAT'):
+        return None
+    note = f'Uzávěrka už {kickoff_prg}: sestavu i případné puštění rozhodnout předem, po výkopu nejde změnit.'
+    risky = [flag for flag in str(role_flags or '').split(', ') if flag in _RISKY_ROLE_FLAGS]
+    if risky:
+        note += f" Riziková role ({', '.join(risky)}) — při pochybnosti přednost hráči s ověřenou rolí z nedělních zápasů."
+    return note
 
 
 def _num(value) -> float:
@@ -165,12 +191,82 @@ def build_role_note(pos: str, offense_pct_prev, offense_pct_latest, target_share
     return f'{prefix} — {detail}' if prefix else detail
 
 
+_PRACTICE_SHORT = {
+    'Did Not Participate In Practice': 'DNP',
+    'Limited Participation in Practice': 'Limited',
+    'Full Participation in Practice': 'Full',
+}
+
+
+def practice_by_player(injury_report: pd.DataFrame, week: int) -> dict:
+    """{player_id: 'Limited' / 'DNP (T8)' ...} — the player's practice status in the injury report of `week`, else of
+    the week before (marked with that week — early in the week, before the first report). Older reports are stale and
+    left out; players not on the report are absent (a healthy player is not listed)."""
+    if injury_report is None or len(injury_report) == 0:
+        return {}
+    reports = injury_report[injury_report['week'].between(week - 1, week) & injury_report['player_id'].notna()
+                            & injury_report['practice_status'].notna()]
+    latest = reports.sort_values('week').drop_duplicates('player_id', keep='last')
+    result = {}
+    for row in latest.to_dict('records'):
+        label = _PRACTICE_SHORT.get(row['practice_status'], row['practice_status'])
+        result[str(row['player_id']).split('.')[0]] = label if int(row['week']) == week else f"{label} (T{int(row['week'])})"
+    return result
+
+
+def get_fantasy_season_end() -> str:
+    """Last day of this league's fantasy season (final = NFL weeks 17-18; week 18 ends 2027-01-10/11)."""
+    return '2027-01-11'
+
+
+def injury_news_by_player(injury_log: pd.DataFrame) -> dict:
+    """{player_id: {'injury_detail': 'IR · Knee - MCL (Surgery) · návrat ~2027-02-15 (17.12.)',
+    'expected_return': '2027-02-15', 'status': 'INJURED RESERVE'}} from the latest injury_log row per
+    player (2026-12-08: the Focus sheet used to show only ESPN's fantasy injury_status, which for a
+    player on IR is often blank — Puka Nacua's season-ending surgery never showed up there)."""
+    if injury_log is None or len(injury_log) == 0:
+        return {}
+    log = injury_log.dropna(subset=['player_id']).assign(player_id=lambda f: f['player_id'].astype(str).str.split('.').str[0])
+    latest = log.sort_values('report_date').drop_duplicates('player_id', keep='last')
+    result = {}
+    for row in latest.to_dict('records'):
+        status = str(row.get('status') or '')
+        if status.upper() == 'ACTIVE':
+            continue
+        parts = [status]
+        if not is_missing_value(row.get('injury_type')):
+            parts.append(str(row['injury_type']))
+        expected = None if is_missing_value(row.get('expected_return')) else str(row['expected_return'])[:10]
+        if expected:
+            parts.append(f'návrat ~{expected}')
+        report = str(row.get('report_date') or '')[:10]
+        result[row['player_id']] = {'injury_detail': ' · '.join(parts) + (f' (zpráva {report})' if report else ''),
+                                    'expected_return': expected, 'status': status}
+    return result
+
+
+def returner_by_player(depth_chart: pd.DataFrame) -> dict:
+    """{player_id: 'KR1 · PR2'} from depth_chart_current — only players listed as kick or punt returners."""
+    if depth_chart is None or len(depth_chart) == 0:
+        return {}
+    returners = depth_chart[depth_chart['pos_abb'].isin(['KR', 'PR']) & depth_chart['player_id'].notna()].sort_values(['pos_abb'])
+    result = {}
+    for row in returners.to_dict('records'):
+        player_id = str(row['player_id']).split('.')[0]
+        label = f"{row['pos_abb']}{int(row['pos_rank'])}"
+        result[player_id] = f'{result[player_id]} · {label}' if player_id in result else label
+    return result
+
+
 def build_focus_note(player: dict) -> str:
     """Deterministic, rule-based Czech note: what's actually worth watching about this player this
     week, in priority order (injury > role trend > usage-shape hints > return-heavy scoring >
     matchup environment). Falls back to a neutral line when nothing notable triggered, rather than
     leaving it blank."""
     parts = []
+    expected = player.get('expected_return')
+    if expected and str(expected) > get_fantasy_season_end():
+        parts.append(f'Podle ESPN návrat až ~{expected} — po konci fantasy sezóny, s hráčem už nepočítat (uvolnit IR slot / soupisku).')
     injury = player.get('injury_status')
     if injury == 'QUESTIONABLE':
         parts.append('Questionable — sledovat status do výkopu, kalkulované riziko.')
@@ -180,6 +276,19 @@ def build_focus_note(player: dict) -> str:
         parts.append('Out — nenasazovat.')
     elif injury in ('INJURY_RESERVE', 'IR'):
         parts.append('Na IR, mimo hru.')
+    practice = player.get('practice') or ''
+    if injury in ('QUESTIONABLE', 'DOUBTFUL') and '(' not in practice:
+        if practice == 'Full':
+            parts.append('Ale trénoval naplno (Full) — spíš hraje, nevyřazovat jen kvůli statusu.')
+        elif practice == 'DNP':
+            parts.append('Netrénoval (DNP) — vysoké riziko, připravit náhradu z pozdějšího zápasu.')
+
+    returner = player.get('returner_depth') or ''
+    if player.get('pos') in ('RB', 'WR', 'TE') and _num(player.get('proj_return_yd')) >= 20:   # D/ST return yards are the unit's
+        if not returner:
+            parts.append('ESPN počítá s returny, ale na depth chartu returnerů chybí — role nejistá.')
+        elif 'KR1' not in returner and 'PR1' not in returner:
+            parts.append(f'ESPN počítá s returny, ale na depth chartu je jen {returner} — role returnera nejistá.')
 
     prev, latest = _opt(player.get('offense_pct_prev')), _opt(player.get('offense_pct_latest'))
     if prev is not None and latest is not None:
@@ -211,6 +320,17 @@ def build_focus_note(player: dict) -> str:
     if opp_implied is not None and opp_implied - (own_implied or 0) >= 7:
         parts.append(f'Tým je výrazný underdog (soupeř implikován na {opp_implied:.1f} b.) — pozor na game script.')
 
+    flags = str(player.get('role_flags') or '')
+    if 'TD_DEPENDENT' in flags:
+        no_td = f"{_num(player.get('offense_no_td_l4')):.1f}".replace('.', ',')
+        parts.append(f'Body z útoku drží TD — bez nich jen ~{no_td} b./zápas; projekci nevěřit naslepo.')
+    if 'RETURNER' in flags:
+        parts.append('Body hlavně z returnů — rozhoduje počet returnů v posledních zápasech, ne podíl útočných snapů.')
+    if 'RETURN_ROLE_LOST' in flags:
+        parts.append('Na depth chartu KR1, ale v posledním zápase nevracel' + (' (první zápas po absenci — role se může vrátit).' if 'BACK_FROM_ABSENCE' in flags else '.'))
+    if 'ROLE_MISMATCH' in flags:
+        parts.append(f"Deklarovaná role ({player.get('declared_role')}) nesedí s reálným využitím.")
+
     if not parts:
         parts.append('Bez zvláštních signálů, sledovat běžně.')
     return ' '.join(parts)
@@ -219,6 +339,8 @@ def build_focus_note(player: dict) -> str:
 def build_week_focus_rows(
     roster_week: pd.DataFrame, pool_proj_current: pd.DataFrame, usage_prev: pd.DataFrame, usage_latest: pd.DataFrame,
     market_lines: pd.DataFrame, week_ctp_current: pd.DataFrame, jersey_by_id: dict,
+    practice_by_id: dict | None = None, returner_by_id: dict | None = None, role_by_id: dict | None = None,
+    injury_news_by_id: dict | None = None,
 ) -> pd.DataFrame:
     """roster_week: 5_roster_espn_league_y.xlsx/starters_by_week filtered to our team/week (one row
     per roster spot, starters AND bench). usage_prev/usage_latest are the FULL league-wide nflverse
@@ -249,6 +371,7 @@ def build_week_focus_rows(
             'player_name': roster_row['player_name'], 'pos': pos, 'lineup_slot': format_lineup_slot(roster_row.get('slot')),
             'nfl_team': roster_row['nfl_team'], 'jersey': jersey_by_id.get(player_id), 'opponent': opp_team,
             'injury_status': pool.get('injury_status'),
+            'practice': (practice_by_id or {}).get(player_id), 'returner_depth': (returner_by_id or {}).get(player_id),
             'proj_fantasy_pts': _opt(_first_present(pool.get('proj_fantasy_pts_published'), roster_row.get('projected_points'))),
             'last_wk_snap_pct': _opt(u_latest.get('offense_pct')),
             'offense_pct_prev': _opt(u_prev.get('offense_pct')), 'offense_pct_latest': _opt(u_latest.get('offense_pct')),
@@ -272,7 +395,17 @@ def build_week_focus_rows(
             pos, player['offense_pct_prev'], player['offense_pct_latest'], player['target_share_latest'],
             depth_ranks.get(player_id), is_returner,
         )
+        news = (injury_news_by_id or {}).get(player_id, {})
+        player['injury_detail'] = news.get('injury_detail')
+        player['expected_return'] = news.get('expected_return')
+        if not player.get('injury_status') and news.get('status'):
+            # IR players are often missing from the projection pool; same vocabulary as ESPN's fantasy status
+            player['injury_status'] = {'INJURED RESERVE': 'INJURY_RESERVE'}.get(news['status'].upper(), news['status'].upper())
+        role = (role_by_id or {}).get(player_id, {})
+        for key in get_role_columns() + ['role_verdict']:
+            player[key] = role.get(key)
         player['focus_note'] = build_focus_note(player)
+        player['lock_note'] = build_lock_note(player['slate_day'], player['kickoff_prg'], player.get('role_flags'))
         rows.append(player)
 
     table = pd.DataFrame(rows)

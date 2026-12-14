@@ -16,10 +16,17 @@ needs):
   - 2_proj_espn_global_w_NN.xlsx/market_lines_current: this week's betting-line context
   - 4_scoring_calc_league_w_NN.xlsx/week_ctp_current: our own return-points split, for flagging a
     return-heavy scorer
-  - one extra live call (fetch_espn_team_jersey_numbers) for jersey numbers only — not persisted,
-    see that function's own docstring for why
+  - 1_stats_nflverse_global_y_<season>.xlsx/injury_report_weekly + depth_chart_current (added
+    2026-11-03): practice participation and the KR/PR depth rank (columns practice, returner_depth)
+  - 1_nfl_rosters_<season>.xlsx (run_fetch_nfl_rosters.py, by hand): jersey numbers; one extra live
+    call (fetch_espn_team_jersey_numbers) only fills players missing there
 
-Output: A_week_focus_w_NN.xlsx at the repo root, one sheet ("Focus"). Always overwritten. The
+Since 2026-11-25 also (support_role_check / support_league_table): role-check columns on Focus
+(declared role vs real usage, xFP, offense points without TDs, last-6 range, early-lock note) and
+sheets Role_Check, Cíl týdne (top-5 cutoff vs our best projected lineup), Tabulka (real standings:
+H2H win + top-5 point per week), Top5_hranice, Legenda_role.
+
+Output: A_week_focus_w_NN.xlsx at the repo root ("Focus" + the sheets above). Always overwritten. The
 'A_' prefix (added 2026-09-26) marks every polished analytical report in this project, as opposed
 to the raw numbered ETL workbooks (1_/2_/3_/4_/5_) — see FANTASY.md §5.
 
@@ -33,6 +40,7 @@ import argparse
 from pathlib import Path
 
 import openpyxl
+import pandas as pd
 from espn_api.football import League
 from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
@@ -40,7 +48,11 @@ from openpyxl.utils import get_column_letter
 from support_report_excel import read_optional_tab, save_report_workbook, week_rows, write_report_sheet
 from support_schema import get_league_config
 from support_sources import fetch_espn_team_jersey_numbers, get_espn_credentials
-from support_week_focus import build_week_focus_rows
+from support_league_table import cutoff_target, get_standings_rules, standings_table, top_n_cutoff_history, weekly_team_results
+from support_role_check import build_role_check_rows, get_role_flag_legend
+from support_role_check_loader import load_role_context
+from support_week_focus import build_week_focus_rows, injury_news_by_player, practice_by_player, returner_by_player
+from support_week_review import find_optimal_lineup
 from support_workbook_io import ensure_tabs_exist, read_tab, workbook_path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -69,6 +81,21 @@ def _apply_kickoff_colors(sheet, slate_days) -> None:
         color = SLATE_DAY_FILL.get(slate_day)
         if color:
             sheet[f'{letter}{row_offset}'].fill = PatternFill('solid', fgColor=color)
+
+
+def load_jersey_numbers(league_id: int, season: int, swid: str, espn_s2: str, our_team: str) -> dict:
+    """{player_id: jersey} from 1_nfl_rosters_<season>.xlsx (run_fetch_nfl_rosters.py, nflverse); the live ESPN call
+    only fills players the file lacks (it returns empty jerseys for most players)."""
+    path = BASE_DIR / f'1_nfl_rosters_{season}.xlsx'
+    from_file = {}
+    if path.exists():
+        rosters = pd.read_excel(path, dtype={'player_id': str}).dropna(subset=['jersey_number'])
+        from_file = {player_id: str(int(number)) for player_id, number in zip(rosters['player_id'], rosters['jersey_number'])}
+    else:
+        print(f'{path.name} not found — run run_fetch_nfl_rosters.py for jersey numbers')
+    live = fetch_espn_team_jersey_numbers(league_id, season, swid, espn_s2, our_team)
+    return {player_id: from_file.get(player_id) or jersey for player_id, jersey in live.items()} | \
+        {player_id: jersey for player_id, jersey in from_file.items() if player_id not in live}
 
 
 def run(requested_week: int | None) -> None:
@@ -103,19 +130,55 @@ def run(requested_week: int | None) -> None:
     usage_latest = week_rows(usage, week - 1)
     usage_prev = week_rows(usage, week - 2)
 
-    jersey_by_id = fetch_espn_team_jersey_numbers(league_config['league_id'], season, swid, espn_s2, league_config['our_team'])
+    jersey_by_id = load_jersey_numbers(league_config['league_id'], season, swid, espn_s2, league_config['our_team'])
 
-    rows = build_week_focus_rows(roster_week, pool_proj, usage_prev, usage_latest, market_lines, week_ctp, jersey_by_id)
+    stats_path = BASE_DIR / f'1_stats_nflverse_global_y_{season}.xlsx'
+    practice_by_id = practice_by_player(read_optional_tab(stats_path, 'stats_nflverse_year', 'injury_report_weekly'), week)
+    returner_by_id = returner_by_player(read_optional_tab(stats_path, 'stats_nflverse_year', 'depth_chart_current'))
+
+    proj_by_id = dict(zip(pool_proj['player_id'].astype(str), pool_proj['proj_fantasy_pts_published'])) if len(pool_proj) else {}
+    role_context = load_role_context(BASE_DIR, season)
+    role_rows = build_role_check_rows(
+        roster_week.assign(player_id=roster_week['player_id'].astype(str)), role_context['history'], role_context['declared'],
+        role_context['rates'], role_context['point_values'], week, proj_by_id,
+    )
+    role_by_id = {str(record['player_id']): record for record in role_rows.to_dict('records')}
+
+    injury_log = read_optional_tab(workbook_path(BASE_DIR, '3_news_espn_global_y'), '3_news_espn_global_y', 'injury_log')
+    rows = build_week_focus_rows(roster_week, pool_proj, usage_prev, usage_latest, market_lines, week_ctp, jersey_by_id,
+                                 practice_by_id, returner_by_id, role_by_id, injury_news_by_player(injury_log))
     slate_days = rows.pop('slate_day')
+
+    weekly = weekly_team_results(read_tab(roster_path, 'matchup_schedule'))
+    standings = standings_table(weekly)
+    cutoffs = top_n_cutoff_history(weekly, league_config['our_team'])
+    target = cutoff_target(cutoffs)
+    projected = roster_week.assign(player_id=roster_week['player_id'].astype(str))
+    projected['_proj'] = projected['player_id'].map(proj_by_id)
+    best_ids = find_optimal_lineup(projected, '_proj')
+    best_proj = round(float(projected.loc[projected['player_id'].isin(best_ids), '_proj'].fillna(0).sum()), 1)
+    goal = pd.DataFrame([
+        {'item': 'Bodování tabulky', 'value': f"výhra v zápase = 1 bod, top {get_standings_rules()['top_n_bonus']} skóre týdne = 1 bod (2 body za týden)"},
+        {'item': 'Hranice top 5 (max. posledních 4 týdnů)', 'value': target},
+        {'item': 'Nejlepší sestava podle ESPN projekce', 'value': best_proj},
+        {'item': 'Rezerva proti hranici', 'value': None if target is None else round(best_proj - target, 1)},
+        {'item': 'Jak číst', 'value': 'cílem je nejvyšší skóre, ne jen porazit soupeře; u vyrovnaných voleb rozhoduje floor_l6/median_l6 a role_flags, ne samotná projekce'},
+    ])
+    flag_legend = pd.DataFrame([{'flag': code, 'phrase': phrase, 'rule': rule} for code, (phrase, rule) in get_role_flag_legend().items()])
 
     out_path = BASE_DIR / f'A_week_focus_w_{week:02d}.xlsx'
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
     write_report_sheet(wb, 'Focus', rows, freeze='E2')
     _apply_kickoff_colors(wb['Focus'], slate_days)
+    write_report_sheet(wb, 'Role_Check', role_rows, freeze='D2')
+    write_report_sheet(wb, 'Cíl týdne', goal, freeze='A2')
+    write_report_sheet(wb, 'Tabulka', standings, freeze='C2')
+    write_report_sheet(wb, 'Top5_hranice', cutoffs, freeze='B2', delta_columns=('our_margin',))
+    write_report_sheet(wb, 'Legenda_role', flag_legend, freeze='A2')
     out_path = save_report_workbook(wb, out_path)
 
-    print(f'wrote {out_path.name}: {len(rows)} roster spot(s) for week {week}')
+    print(f'wrote {out_path.name}: {len(rows)} roster spot(s) for week {week}; best projected lineup {best_proj} vs top-5 cutoff target {target}')
 
 
 def main() -> None:

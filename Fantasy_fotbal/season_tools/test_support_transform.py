@@ -11,13 +11,19 @@ from support_schema import get_workbook_schema
 from support_transform import (
     add_log_ids,
     compute_game_state,
+    dedupe_transaction_log,
+    drop_logged_transactions,
+    missing_snap_team_weeks,
+    transform_nflverse_depth_charts_to_changes,
+    transform_nflverse_depth_charts_to_current,
+    transform_nflverse_injuries_to_report,
     transform_espn_week_lineups_to_starters,
     transform_espn_week_pool_to_actual_score,
     transform_espn_week_pool_to_proj,
     transform_espn_week_pool_to_stats,
     transform_nflverse_to_player_usage_weekly,
     transform_engine_payload_to_projections_long,
-    transform_espn_injuries_to_injury_log,
+    transform_espn_injuries_to_injury_log, select_injured_missing_from_feed,
     transform_espn_projections_to_official_model,
     transform_espn_scoring_settings_to_rules,
     transform_espn_scoring_settings_to_rules_log,
@@ -298,6 +304,37 @@ class TransformEspnInjuriesTests(unittest.TestCase):
 
         self.assertEqual(result.iloc[0]['player_id'], '111')  # from the Sleeper-based fixture index
 
+    def test_expected_return_and_long_note_are_kept(self):
+        # 2026-12-08 regression: expected_return was always None and the long comment (where the
+        # season-ending news lived) was dropped whenever a short comment existed.
+        raw_injuries = pd.DataFrame([
+            {'espn_athlete_id': '1', 'player_name': 'Chimere Dike', 'team': 'TEN', 'status': 'Injured Reserve',
+             'injury_type': 'Shoulder', 'expected_return': '2027-02-15', 'report_date': '2026-12-05T21:15Z',
+             'note': 'Placed on IR.', 'long_note': 'Dike will be sidelined for the rest of the 2026 season.'},
+            {'espn_athlete_id': '2', 'player_name': 'KaVontae Turpin', 'team': 'DAL', 'status': 'Out',
+             'injury_type': 'Toe', 'expected_return': None, 'report_date': '2026-12-08T12:19Z', 'note': 'out', 'long_note': 'out'},
+        ])
+        result = transform_espn_injuries_to_injury_log(raw_injuries, _player_index_fixture(), start_log_id=1, source_name='ESPN test')
+        self.assertEqual(result.iloc[0]['expected_return'], '2027-02-15')
+        self.assertEqual(result.iloc[0]['note'], 'Placed on IR. || Dike will be sidelined for the rest of the 2026 season.')
+        self.assertEqual(result.iloc[1]['note'], 'out')   # long == short: not repeated
+        self.assertIsNone(result.iloc[1]['expected_return'])
+
+
+class SelectInjuredMissingFromFeedTests(unittest.TestCase):
+    def test_only_rostered_non_active_players_absent_from_feed(self):
+        log = pd.DataFrame([
+            {'player_id': '10', 'status': 'QUESTIONABLE', 'report_date': '2026-11-01T10:00Z'},
+            {'player_id': '10', 'status': 'INJURED RESERVE', 'report_date': '2026-11-15T16:00Z'},   # Puka: IR, then gone from feed
+            {'player_id': '20', 'status': 'OUT', 'report_date': '2026-11-15T16:00Z'},
+            {'player_id': '20', 'status': 'ACTIVE', 'report_date': '2026-11-20T16:00Z'},           # recovered
+            {'player_id': '30', 'status': 'OUT', 'report_date': '2026-11-15T16:00Z'},              # still in feed
+            {'player_id': 40.0, 'status': 'DOUBTFUL', 'report_date': '2026-11-15T16:00Z'},          # not rostered
+        ])
+        missing = select_injured_missing_from_feed(['30', None], log, ['10', '20', '30'])
+        self.assertListEqual(missing, ['10'])
+        self.assertListEqual(select_injured_missing_from_feed([], pd.DataFrame(), ['10']), [])
+
 
 class TransformEnginePayloadTests(unittest.TestCase):
     def test_qb_projection_maps_into_projections_long(self):
@@ -562,6 +599,87 @@ class TransformWeekBoxScoreToProjTests(unittest.TestCase):
         self.assertListEqual(list(result['log_id']), [5, 6])
         expected_columns = get_workbook_schema('proj_espn_week')['week_proj_log']['columns']
         self.assertListEqual(list(result.columns), expected_columns)
+
+
+class TransactionDedupTests(unittest.TestCase):
+    def _rows(self, *entries):
+        return pd.DataFrame([{'log_id': log_id, 'date': date, 'team': 'CzechMate', 'action': action, 'player_id': player_id,
+                              'player_name': 'x', 'counter_team': None, 'note': None, 'source': 's'}
+                             for log_id, date, action, player_id in entries])
+
+    def test_drops_transactions_already_logged_even_with_other_id_type(self):
+        logged = self._rows((1, '2026-10-27T08:57:30Z', 'DROPPED', 3042519))
+        fetched = self._rows((10, '2026-10-27T08:57:30Z', 'DROPPED', '3042519'), (11, '2026-10-28T07:23:36Z', 'WAIVER ADDED', 4686472))
+        result = drop_logged_transactions(fetched, logged)
+        self.assertListEqual(list(result['player_id']), [4686472])
+
+    def test_drops_repeats_within_one_fetch_and_keeps_all_without_a_log(self):
+        fetched = self._rows((10, 'd1', 'FA ADDED', -16003), (11, 'd1', 'FA ADDED', -16003), (12, 'd1', 'DROPPED', -16034))
+        result = drop_logged_transactions(fetched, pd.DataFrame())
+        self.assertEqual(len(result), 2)
+
+    def test_dedupe_log_keeps_the_earliest_log_id(self):
+        logged = self._rows((962, 'd1', 'DROPPED', 7), (786, 'd1', 'DROPPED', 7), (5, 'd2', 'DROPPED', 7))
+        result = dedupe_transaction_log(logged)
+        self.assertListEqual(list(result['log_id']), [5, 786])
+
+
+class TransformNflverseInjuriesTests(unittest.TestCase):
+    def test_practice_status_with_espn_id_regular_season_only(self):
+        raw = pd.DataFrame([
+            {'season': 2026, 'game_type': 'REG', 'team': 'GB', 'week': 8, 'gsis_id': 'G1', 'position': 'WR', 'full_name': 'Christian Watson',
+             'report_primary_injury': 'Ribs', 'report_status': 'Questionable', 'practice_primary_injury': 'Ribs',
+             'practice_status': 'Limited Participation in Practice'},
+            {'season': 2026, 'game_type': 'PRE', 'team': 'GB', 'week': 1, 'gsis_id': 'G1', 'position': 'WR', 'full_name': 'Christian Watson',
+             'report_primary_injury': None, 'report_status': None, 'practice_primary_injury': None, 'practice_status': None},
+        ])
+        players = pd.DataFrame([{'gsis_id': 'G1', 'espn_id': '4248528.0'}])
+        result = transform_nflverse_injuries_to_report(raw, players, 2026, 'src', 'now')
+        self.assertListEqual(list(result.columns), get_workbook_schema('stats_nflverse_year')['injury_report_weekly']['columns'])
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]['player_id'], '4248528')
+        self.assertEqual(result.iloc[0]['practice_status'], 'Limited Participation in Practice')
+
+
+class TransformNflverseDepthChartTests(unittest.TestCase):
+    def _snapshot(self, dt, team, pos_abb, gsis_id, name, rank):
+        return {'dt': dt, 'team': team, 'player_name': name, 'espn_id': 100 + rank, 'gsis_id': gsis_id,
+                'pos_abb': pos_abb, 'pos_slot': 5, 'pos_rank': rank}
+
+    def _raw(self):
+        return pd.DataFrame([
+            self._snapshot('2026-08-20T07:00:00Z', 'DEN', 'KR', 'A', 'Harvey', 1),   # before September: ignored
+            self._snapshot('2026-09-01T07:00:00Z', 'DEN', 'KR', 'A', 'Harvey', 1),
+            self._snapshot('2026-09-01T07:00:00Z', 'DEN', 'KR', 'B', 'Mims', 2),
+            self._snapshot('2026-09-01T07:00:00Z', 'DEN', 'LT', 'C', 'Tackle', 1),   # not a fantasy position
+            self._snapshot('2026-09-02T03:00:00Z', 'DEN', 'KR', 'A', 'Harvey', 1),   # earlier snapshot of the day: ignored
+            self._snapshot('2026-09-02T07:00:00Z', 'DEN', 'KR', 'B', 'Mims', 1),
+            self._snapshot('2026-09-02T07:00:00Z', 'DEN', 'PR', 'B', 'Mims', 1),
+        ])
+
+    def test_current_is_the_latest_day_fantasy_positions(self):
+        result = transform_nflverse_depth_charts_to_current(self._raw(), 2026, 'src', 'now')
+        self.assertListEqual(list(result.columns), get_workbook_schema('stats_nflverse_year')['depth_chart_current']['columns'])
+        self.assertListEqual(sorted(result['pos_abb']), ['KR', 'PR'])
+        self.assertTrue((result['depth_date'] == '2026-09-02').all())
+
+    def test_changes_initial_up_new_removed(self):
+        result = transform_nflverse_depth_charts_to_changes(self._raw(), 2026, 'src', 'now')
+        self.assertListEqual(list(result.columns), get_workbook_schema('stats_nflverse_year')['depth_chart_changes']['columns'])
+        by_key = {(row['depth_date'], row['pos_abb'], row['player_name']): row['change'] for _, row in result.iterrows()}
+        self.assertEqual(by_key, {
+            ('2026-09-01', 'KR', 'Harvey'): 'initial', ('2026-09-01', 'KR', 'Mims'): 'initial',
+            ('2026-09-02', 'KR', 'Mims'): 'up', ('2026-09-02', 'PR', 'Mims'): 'new', ('2026-09-02', 'KR', 'Harvey'): 'removed',
+        })
+
+
+class MissingSnapTeamWeeksTests(unittest.TestCase):
+    def test_lists_team_weeks_without_any_snap_share(self):
+        usage = pd.DataFrame([
+            {'week': 8, 'team': 'SEA', 'offense_pct': None}, {'week': 8, 'team': 'SEA', 'offense_pct': None},
+            {'week': 8, 'team': 'DEN', 'offense_pct': 0.29}, {'week': 8, 'team': 'DEN', 'offense_pct': None},
+        ])
+        self.assertListEqual(missing_snap_team_weeks(usage), [(8, 'SEA')])
 
 
 if __name__ == '__main__':

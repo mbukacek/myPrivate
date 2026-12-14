@@ -5,9 +5,76 @@ import unittest
 import pandas as pd
 
 from support_week_focus import (
-    build_focus_note, build_role_note, build_week_focus_rows, canonical_yards, classify_kickoff_slate_day,
-    compute_depth_ranks, format_kickoff_prague, format_lineup_slot, get_report_columns,
+    build_focus_note, build_lock_note, build_role_note, build_week_focus_rows, canonical_yards, classify_kickoff_slate_day,
+    compute_depth_ranks, format_kickoff_prague, format_lineup_slot, get_report_columns, injury_news_by_player, practice_by_player,
+    returner_by_player,
 )
+
+
+class InjuryNewsTests(unittest.TestCase):
+    def test_latest_non_active_entry_with_return_date(self):
+        log = pd.DataFrame([
+            {'player_id': '1', 'status': 'INJURED RESERVE', 'injury_type': 'Knee', 'expected_return': None, 'report_date': '2026-11-15T16:00Z'},
+            {'player_id': '1', 'status': 'INJURED RESERVE', 'injury_type': 'Knee - MCL (Surgery)', 'expected_return': '2027-02-15', 'report_date': '2026-11-22T01:25Z'},
+            {'player_id': 2.0, 'status': 'ACTIVE', 'injury_type': None, 'expected_return': None, 'report_date': '2026-11-22T01:25Z'},
+        ])
+        news = injury_news_by_player(log)
+        self.assertEqual(news['1']['expected_return'], '2027-02-15')
+        self.assertIn('Knee - MCL (Surgery)', news['1']['injury_detail'])
+        self.assertNotIn('2', news)
+
+    def test_focus_note_flags_return_after_fantasy_season(self):
+        note = build_focus_note({'expected_return': '2027-02-15', 'injury_status': 'INJURY_RESERVE'})
+        self.assertIn('po konci fantasy sezóny', note)
+        self.assertNotIn('po konci', build_focus_note({'expected_return': '2026-12-20', 'injury_status': 'OUT'}))
+
+
+class RoleCheckOnFocusTests(unittest.TestCase):
+    def test_lock_note_only_for_early_slates_and_warns_on_risky_role(self):
+        self.assertIsNone(build_lock_note(None, 'Ne 29.11. 19:00', 'TD_DEPENDENT'))
+        plain = build_lock_note('THU', 'Pá 20.11. 02:15', '')
+        self.assertIn('Uzávěrka už Pá 20.11. 02:15', plain)
+        self.assertNotIn('Riziková', plain)
+        risky = build_lock_note('THU', 'Pá 20.11. 02:15', 'TD_DEPENDENT, XFP_GAP')
+        self.assertIn('Riziková role (TD_DEPENDENT)', risky)
+
+    def test_focus_note_reads_role_flags(self):
+        note = build_focus_note({'role_flags': 'TD_DEPENDENT', 'offense_no_td_l4': 3.14})
+        self.assertIn('~3,1 b./zápas', note)
+        note = build_focus_note({'role_flags': 'RETURNER, RETURN_ROLE_LOST, BACK_FROM_ABSENCE'})
+        self.assertIn('počet returnů', note)
+        self.assertIn('první zápas po absenci', note)
+
+
+class PracticeAndReturnerTests(unittest.TestCase):
+    def test_practice_this_week_else_latest_earlier_week_marked(self):
+        report = pd.DataFrame([
+            {'player_id': 1.0, 'week': 8, 'practice_status': 'Did Not Participate In Practice'},
+            {'player_id': 1.0, 'week': 9, 'practice_status': 'Full Participation in Practice'},
+            {'player_id': 2, 'week': 8, 'practice_status': 'Limited Participation in Practice'},
+            {'player_id': 3, 'week': 10, 'practice_status': 'Full Participation in Practice'},   # a later week: ignored
+            {'player_id': 4, 'week': 7, 'practice_status': 'Limited Participation in Practice'},  # two weeks old: stale
+        ])
+        self.assertDictEqual(practice_by_player(report, 9), {'1': 'Full', '2': 'Limited (T8)'})
+
+    def test_returner_labels_join_kick_and_punt(self):
+        depth = pd.DataFrame([
+            {'player_id': 7, 'pos_abb': 'PR', 'pos_rank': 2}, {'player_id': 7, 'pos_abb': 'KR', 'pos_rank': 1},
+            {'player_id': 8, 'pos_abb': 'WR', 'pos_rank': 1},
+        ])
+        self.assertDictEqual(returner_by_player(depth), {'7': 'KR1 · PR2'})
+
+    def test_focus_note_reads_practice_and_returner_depth(self):
+        full = build_focus_note({'injury_status': 'QUESTIONABLE', 'practice': 'Full'})
+        self.assertIn('trénoval naplno', full)
+        stale = build_focus_note({'injury_status': 'QUESTIONABLE', 'practice': 'DNP (T8)'})
+        self.assertNotIn('Netrénoval', stale)
+        backup = build_focus_note({'pos': 'WR', 'proj_return_yd': 60, 'returner_depth': 'KR3'})
+        self.assertIn('role returnera nejistá', backup)
+        starter = build_focus_note({'pos': 'WR', 'proj_return_yd': 60, 'returner_depth': 'KR1 · PR1'})
+        self.assertNotIn('nejistá', starter)
+        defense = build_focus_note({'pos': 'D/ST', 'proj_return_yd': 60})
+        self.assertNotIn('nejistá', defense)
 
 
 class CanonicalYardsTests(unittest.TestCase):

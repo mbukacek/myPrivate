@@ -1,7 +1,9 @@
 ﻿# Fantasy Football 2026 — Project Handover
 
-**Liga:** ESPN 725845 · 10 týmů · snake · 13 kol základní části + play off (týdny 14–16) + finále (týdny 17–18) · non-PPR · 6pt passing TD · −1/sack · CzechMate = náš tým (draft slot 4)
-**Stav k tomuto dokumentu:** sezóna běží, week 3 odehrán (29. 9. 2026). Draft proběhl 6. 9. 2026. Aktivní systém je `season_tools/` (Python ETL) — draft-day Excel toolchain je hotový a zamrzlý. Od 14. 9. existuje týdenní vrstva realita vs. odhad a týdenní review (§8b).
+**Liga:** ESPN 725845 · 10 týmů · snake · 13 kol základní části + play off (týdny 14–16) + finále (týdny 17–18) · non-PPR · 6pt passing TD · −1/sack · return yardy 0,1 b./yd (returneři jsou v téhle lize plnohodnotní hráči) · CzechMate = náš tým (draft slot 4)
+**Typ ligy (ověřeno 2026-12-08 z ESPN mSettings):** **redraft** — `keeperCount 0`, `keeperCountFuture 0`, `leagueSubType NONE`; obchodování draft picků v ESPN vypnuté (`draftSettings.isTradingEnabled false`), liga běží od 2013. Hráč se zraněním do konce sezóny nemá pro nás žádnou hodnotu → pustit, IR sloty držet pro hráče, kteří se vrátí.
+**Tabulka ligy (zjištěno 2026-11-25):** každý týden **1 bod za výhru v zápase + 1 bod za skóre v top 5 ligy** (2 rozhodnutí za týden, ESPN ukazuje např. 15–7 po 11 kolech). Pořadí NElze počítat jen z výsledků zápasů — viz `support_league_table.py` a §11.
+**Stav k tomuto dokumentu:** sezóna běží, week 11 odehrán (aktualizace 25. 11. 2026; CzechMate 3. místo 15–7, play off jisté, boj o nasazení 3 vs. 4). Draft proběhl 6. 9. 2026. Aktivní systém je `season_tools/` (Python ETL) — draft-day Excel toolchain je hotový a zamrzlý. Od 14. 9. existuje týdenní vrstva realita vs. odhad a týdenní review (§8b), od 25. 11. kontrola role, skutečná tabulka a kontrola doporučení (§11).
 **Jak co spustit:** `season_tools/manual.txt` — kompletní seznam příkazů (týdenní rutina, měsíční/příležitostné, jednotlivé kroky refreshe), s popisem/zdrojem/cílem pro každý skript. Tenhle dokument (FANTASY.md) je metodika a proč; manual.txt je jak.
 **Pojmenování reportů (2026-09-29):** analytické reporty mají prefix `A_` (odlišuje je od syrových číslovaných ETL workbooků 1_/2_/3_/4_/5_); týdenní z nich mají navíc `_w_NN` a přes týdny se NEPŘEPISUJÍ — starší týdny uživatel ručně přesouvá do `archive_season_2026/` (pro budoucí hledání: soubor ze starého týdne tam může být, ne jen v kořeni).
 **Účel dokumentu:** nahrazuje `FANTASY_2026_LIVE_DRAFT_v2.1.md`, `FANTASY_2026_SEASON_HANDOVER.md` a `SEASON_TOOLS_HANDOVER.md` jedním průběžně platným vstupním bodem. Ty tři soubory jsou přesunuté do `archive_dev_history/` pro detail na úrovni vzorců/kódu, který sem záměrně nešel celý.
@@ -160,7 +162,7 @@ Listy: **Teams** (výsledek, sestava skutečnost vs. odhad ESPN a naše CTP, nej
 
 **Formát „karta“ (2026-10-06, platí pro další analytické reporty):** převzato z ručně upraveného `A_player_card_05` — `support_report_excel.write_card_sheet`: bez tmavé hlavičky, tučné popisky otočené o 90°, celočíselné sloupce jako `0` (jen projekční řádek s desetinami), procenta `0%`, ostatní `0.0`, úzké sloupce (~6,5), týmové sloupce mají hlavičku podbarvenou (theme 3, 80 %), klíčové hráčské sloupce buňky (theme 9 / theme 5), zoom 115 %. Karta hráče: `run_analyze_player_card.py --player "<jméno>" --version NN` → `A_player_card_NN_<Jméno>.xlsx` (listy Summary, Rushing, Receiving, Legend); data z play-by-play `1_stats_nflverse_pbp_y_<season>.csv` (`run_fetch_pbp.py`, součást refreshe).
 
-`season_tools/test_*.py` — **181 testů**, `python -m unittest discover -p "test_*.py"` přes `C:\Users\FFUK\anaconda3\envs\my_python\python.exe`. Žádný test nedělá živé síťové volání.
+`season_tools/test_*.py` — **384 testů** (2026-12-08), `python -m unittest discover -p "test_*.py"`; na současném počítači `py -3.12` (dřív `C:\Users\FFUK\anaconda3\envs\my_python\python.exe`). Žádný test nedělá živé síťové volání. Git není na PATH.
 
 ---
 
@@ -172,6 +174,9 @@ Listy: **Teams** (výsledek, sestava skutečnost vs. odhad ESPN a naše CTP, nej
 3. D/ST a K nemají živý týdenní model tak bohatý jako offense (K/D/ST weekly už funguje díky `support_kicker_model.py`/`support_week_dst_model.py`, ale sezónní D/ST pořád jede na statickém `dst_2025` z JSONu — žádný live per-team model).
 4. Pravidelné spouštění refreshe před zápasy (středa/čtvrtek + neděle ráno), aby `pool_proj_log` měl skutečnou historii odhadů — kandidát na plánovanou úlohu.
 5. Zvážit přechod kicker modelu z baseline 2024 na 2025 (data jsou nově k dispozici) — metodická změna, nedělat potichu.
+
+6. (2026-11-25) Prahy `support_role_check.get_role_check_thresholds()` jsou nastavené na pár případů týdnů 5–11 — po každém týdnu porovnat `Doporučení_kontrola` (probable_cause) a prahy případně doladit; zvážit `xFP` i pro QB a kontrolu, kolik kickoffů soupeř pouští do returnu (touchback rate) jako vstup pro returnery.
+7. (2026-11-25) Commitnout změny v `season_tools/` (nic z listopadu není commitnuté) a přidat `pbp_data/` do `.gitignore`.
 
 **Střední priorita:**
 5. `global_generic_models` (level 4 external, potřebuje placený FantasyPros/Yahoo klíč, nedodán).
@@ -185,7 +190,61 @@ Listy: **Teams** (výsledek, sestava skutečnost vs. odhad ESPN a naše CTP, nej
 
 ---
 
-## 11. Rychlý start
+## 11. Sezónní pozorování a rozhodovací proces (týdny 4–11, sepsáno 2026-11-25)
+
+### 11.1 Pravidla ligy a ESPN, která rozhodují tahy
+- **Tabulka = výhra + top 5 skóre týdne** (viz hlavička). Důsledek: cílem každého týdne je *vysoké absolutní skóre*, ne jen porazit soupeře. Týden 11: 119,90 bodu = 6. místo, hranice top 5 byla 120,70 → prohra 0–2 o 0,8 b. Hranice top 5 v sezóně 113–135 b.; `A_week_focus` list *Cíl týdne* bere maximum posledních 4 týdnů.
+- **Play off postupuje 8 z 10 týmů** (ESPN `playoff_team_count`, ověřeno 1. 12.; dřív zde mylně „6“). Nasazení 3 vs. 4 má význam (soupeř 6. vs. 5. nasazený).
+- **`claude_recommendations_w_NN.csv`:** text s desetinnou čárkou VŽDY v uvozovkách (1. 12. „ESPN 8,2“ bez uvozovek shodil week review; teď jen varuje).
+- **Soupiska:** limit 6 RB a 6 WR mimo IR (ESPN počítá jinak než prostý počet, ale 7. WR 17. 9. odmítl). **Hráč se statusem Q/ACTIVE na IR slotu zablokuje VŠECHNY transakce**; na IR smí jen OUT/IR.
+- **Waivery:** zpracování ve středu v noci; mezi zámkem hráče a zpracováním jsou volní hráči WAIVERS, od čtvrtka rána FREEAGENT = přidání okamžitě, kdo dřív přijde. Pořadí na waiveru jsme měli 9/10 → 7/10.
+- **Zámky:** `INDIVIDUAL_GAME` — hráč z čtvrtečního (o Díkůvzdání i čtvrtečního odpoledního a pátečního nočního) zápasu se zamkne svým výkopem; puštění i posazení je pak nemožné. `lock_note` na Focus to hlásí.
+- **Obchody:** deadline 16. 12., slabší týmy před play off nabízejí hráče — sledovat `roster_history_log`.
+
+### 11.2 Datové poznámky (ověřeno)
+- **play-by-play konvence:** u kickoffu `posteam` = PŘIJÍMAJÍCÍ tým, u puntu `posteam` = puntující tým (vracející je `defteam`). Returner id jsou gsis id → mapovat přes `player_usage_weekly.gsis_id`.
+- **depth_chart_changes** = snímky se změnami initial/new/up/down/removed; stav k datu D = poslední řádek na (team, pos_abb, gsis_id) s `depth_date ≤ D`, bez `removed`.
+- **Depth chart lže o returnerech** — rozhoduje, kdo reálně vracel: Turpin a Barion Brown byli KR1 na papíře a v týdnu 10 nevraceli (DAL dal kickoffy Camden Brownovi, NO Bryce Lanceovi); Anthony Tyus III byl KR3/KR4 a vracel 4 kickoffy každý zápas. Proto `support_role_check` čte returny z play-by-play.
+- **ESPN podhodnocuje returnery** (skutečnost/projekce týdny 5–9: Wright 1,32, Laube 1,67) a naopak přeceňuje některé „nové KR1“ (Luke McCaffrey: odhad 11–14, skutečnost 4–7 — WAS dostává jen 3–4 kickoffy, z toho část touchback). Počet kickoffů, které tým reálně vrací, je strop bodů returnera.
+- **D/ST projekce ESPN prakticky nekorelují se skutečností (r ≈ 0)** — D/ST posuzovat podle skutečného průměru bodů a returnového prostředí soupeře, ne podle projekce.
+- **Zranění — oprava 8. 12. (Puka Nacua):** `run_fetch_soft_intel.py` zapisoval nový řádek jen při změně `status`/`injury_type`, přičemž `injury_type` obsahoval slovo statusu; `expected_return` byl vždy prázdný a `longComment` se zahazoval. Zpráva „IR → operace MCL, 4–5 měsíců, konec sezóny“ (22. 11.) se proto nikdy nezapsala a log tvrdil „návrat v polovině prosince“. Navíc ESPN ligový feed hráče na IR potichu vyřadí. Teď: `injury_type` = část těla (`details.type` + `detail`), `expected_return` = `details.returnDate`, `note` = krátký `||` dlouhý komentář, diff-gate porovnává i `expected_return` a `report_date`, a rostrovaní hráči s posledním stavem ≠ ACTIVE, kteří z feedu zmizeli, se dotahují z ESPN athlete endpointu (`site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/{id}`). `A_week_focus` má sloupec `injury_detail` a varuje, když návrat padá po konci fantasy sezóny. Pozor: ESPN `news?athlete=` endpoint filtr ignoruje (vrací obecné zprávy) — nepoužívat. Křížová kontrola: Sleeper `api.sleeper.app/v1/players/nfl` (injury_status, injury_body_part) a nflverse injury report (jen hráči na aktivní soupisce, IR tam není).
+- `run_build_week_ctp.py` (8. 11.): hráč vyměněný mezi NFL týmy během týdne dával duplicitní PK — `one_row_per_player` nechá řádek s týmem z `current_rosters`.
+
+### 11.3 Hodnocení hráčů — co se osvědčilo a co ne
+- **Růst role:** zranění spoluhráče na konec sezóny = legitimní trvalý růst role (Diggs po McLaurinově přetržené šlaše); dočasné zranění ne.
+- **Spekulativní nákupy na lavičku** s potenciálem ~15 b. jsou v pořádku, ale když se do 1–2 týdnů neprojeví, pustit.
+- **Body z TD nejsou role.** Hutchinson (WR2, 76–82 % snapů) měl 3 TD v řadě a bez nich ~3 b. z útoku; týden 11 dal 1,3 b. Kontrola: `TD_DEPENDENT` = TD tvoří ≥ 45 % bodů z útoku (bez returnů!) a útok bez TD < 6 b./zápas.
+- **U returnera snapy v útoku nic neznamenají.** Turpin byl odmítnut kvůli 17 % snapů, dal 23,5 b. (5 KR + 2 PR + TD). Rozhoduje počet returnů v posledních zápasech; první zápas po absenci (`BACK_FROM_ABSENCE`) málo vypovídá.
+- **Deklarovaná vs. reálná role** se kontroluje vždy (`ROLE_MISMATCH`, `RETURN_ROLE_LOST`, `RETURN_ROLE_UNDECLARED`, `TARGETS_FALLING`) a u vyrovnaných voleb rozhoduje floor/median posledních 6 zápasů a xFP, ne samotná ESPN projekce.
+
+### 11.4 Nástroje (2026-11-25)
+- `support_role_check.py` (+ `support_role_check_loader.py`): deklarovaná role (depth_chart_current) proti realitě posledních 3 zápasů (snapy, target share, WOPR, podíl běhů RB týmu, kick/punt returny z play-by-play a podíl na returnech týmu), tvar bodů posledních 4 zápasů (TD podíl z útoku, útok bez TD, podíl returnů), rozpětí 6 zápasů, **xFP** (příležitosti × ligově průměrná efektivita × body naší ligy), flagy + český verdikt. Prahy v `get_role_check_thresholds()`; zpětný test na týden 11 (jen data před týdnem) označí Hutchinsona `TD_DEPENDENT` a Turpina `RETURNER, BACK_FROM_ABSENCE`.
+- `support_league_table.py`: skutečná tabulka (ověřeno proti ESPN 25. 11. — všech 10 týmů sedí), hranice top 5 po týdnech, cílová hranice.
+- `support_recommendation_review.py` + vstup `claude_recommendations_w_NN.csv`: kontrola, jestli Claudovo doporučení sestavy obstálo (doporučená vs. skutečná vs. nejlepší sestava, pravděpodobná příčina chyby z flagů PŘED týdnem). Týden 11 zpětně: 4 chyby, ztráta 29,6 b. proti optimu.
+- Napojení: `A_week_focus` (sloupce role na Focus + listy Role_Check, Cíl týdne, Tabulka, Top5_hranice, Legenda_role), `A_free_agent_analysis` (list Role_Check, sloupce role v Doporučení/Volní hráči/Naše soupiska), `A_week_review` (Tabulka, Top5_hranice, Doporučení_kontrola, Doporučení_souhrn, body do tabulky v Teams).
+
+### 11.5 Týdenní proces
+1. Po MNF: `run_refresh_all.py --auto-approve-soft-intel` (> 10 min, pouštět na pozadí).
+2. `run_analyze_week_review.py --week N` → doplnit `post_mortem` do `claude_recommendations_w_NN.csv` → pustit znovu do souboru s příponou.
+3. `run_analyze_free_agents.py`, `run_analyze_players_summary.py all`, `run_analyze_week_focus.py --week N+1`; zkontrolovat depth chart teď / −1 týden / −2 týdny a skutečné returny.
+4. Doporučení sestavy a tahů napsat do `claude_recommendations_w_NN+1.csv` hned při doporučení (START/BENCH + důvod).
+5. Před prvním výkopem: rozhodnout hráče čt/pá/so zápasů; před nedělí znovu refresh (zranění, neaktivní).
+6. Komunikace s uživatelem česky, tabulky v konzoli; reporty nikdy nepřepisovat (nová verze = přípona).
+
+### 11.6 Evidované chyby doporučení (ať se neopakují)
+| týden | chyba | dopad | poučení |
+|---|---|---|---|
+| 9 | Thomas místo Hutchinsona | −1,6 b. | — |
+| 10 | Puka označen za bye, ve skutečnosti zraněn (IR, návrat pol. prosince) | — | status ověřovat v injury_log, ne odhadovat |
+| 10 | Bears D/ST „lepší než Bengals“ v týdnu 14 | opraveno na ≈ stejné | D/ST podle skutečného průměru, ne projekce |
+| 11 | Hutchinson (TD výkyv) místo Turpina (returner po absenci), Gordon místo Tyuse | −29,6 b. proti optimu, prohra 0–2 (o 0,8 b. pod top 5) | §11.3; flagy TD_DEPENDENT / RETURNER |
+| 11 | tabulka spočítaná jen z výsledků zápasů („8–3, 2. místo“) | špatné priority | §11.1, `support_league_table.py` |
+| 11–14 | Puka „návrat v polovině prosince“, ve skutečnosti od 22. 11. konec sezóny (operace MCL) | blokovaný IR slot, špatné plánování play-off | §11.2 oprava injury pipeline; u IR hráčů ověřovat i athlete endpoint / web |
+| 13 | doporučení z úterý nepočítalo s pozdějšími zraněními (Dike IR v sobotu, Turpin OUT) | doporučená sestava 80,7 vs. skutečná 95,7 | zdraví kontrolovat znovu v sobotu/neděli |
+
+---
+
+## 12. Rychlý start
 
 ```bash
 cd season_tools

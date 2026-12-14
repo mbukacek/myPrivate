@@ -15,6 +15,7 @@ Rules (also on the Legend sheet):
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from support_player_card import _style, _ratio, return_counts
@@ -81,11 +82,13 @@ def _mean(series: pd.Series):
 
 def build_summary_table(identity: pd.DataFrame, rushing: pd.DataFrame, receiving: pd.DataFrame, returns: pd.DataFrame | None,
                         gsis_id, team_by_week: dict, weekly_points: dict, ctp, remaining_games: dict,
-                        future_points: dict | None = None) -> pd.DataFrame:
+                        future_points: dict | None = None, snaps_unknown_weeks: set | None = None) -> pd.DataFrame:
     """identity = the one-row player_name / nfl_team / fantasy_team frame; weekly_points = {week: our league points};
     ctp = our annual CTP of the player (None when unknown); remaining_games = {'regular': n, 'playoff': n, 'final': n}
     (the team's games left in each league phase, see get_league_phases); future_points = {week: ESPN's projected points
-    for the player} for the weeks still to play (None when ESPN's per-week projections were not fetched)."""
+    for the player} for the weeks still to play (None when ESPN's per-week projections were not fetched);
+    snaps_unknown_weeks = weeks whose snap counts for the player's team are not published yet (a Monday game) — left
+    out of the snap average instead of counting as 0 %."""
     played = rushing[rushing['state'] == 'played'].sort_values('week')
     played_weeks = played['week'].astype(int).tolist()
     last3 = played_weeks[-3:]
@@ -104,6 +107,7 @@ def build_summary_table(identity: pd.DataFrame, rushing: pd.DataFrame, receiving
     })
 
     snaps = _values(receiving, 'player_snap_pct', last3, zero_fill=True)
+    snaps[snaps.index.isin(snaps_unknown_weeks or ())] = np.nan   # not published yet ≠ 0 % snaps
     on_field = ((_values(receiving, 'player_snap_pct', last3, False).notna())
                 | (_values(rushing, 'player_carries', last3, True) > 0) | (_values(receiving, 'player_targets', last3, True) > 0))
     row.update({

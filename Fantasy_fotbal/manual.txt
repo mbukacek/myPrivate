@@ -54,15 +54,22 @@ run_analyze_scoring_prediction.py
   ESPN:    ANO (jen pro zjištění aktuálního týdne; samotná data jsou už na disku)
 
 run_analyze_week_focus.py
-  Popis:   Jedna záložka, jedna řádka na náš roster spot (starteři i lavička):
+  Popis:   Jedna řádka na náš roster spot (starteři i lavička):
            role v reálném týmu (WR1/RB2/Returner...), NFL oponent, KICKOFF_PRG
            (pražský čas, obarveno podle dne — čt/pá/so/po), injury status,
            projekce + rozpad statistik, textová poznámka co sledovat.
-  Zdroj:   5_roster_espn_league_y.xlsx (starters_by_week), 2_proj_espn_global_w_NN
-           (pool_proj_current, market_lines_current), 4_scoring_calc_league_w_NN
-           (week_ctp_current), 1_stats_nflverse_global_y_2026 (player_usage_weekly).
+           Od 2026-11-25 navíc kontrola role (support_role_check): declared_role
+           (depth chart) vs role_flags z reality posledních zápasů, xFP, body útoku
+           bez TD, rozpětí floor/median/ceiling, lock_note u čt/pá/so zápasů;
+           listy Role_Check, Cíl týdne (hranice top 5 vs naše nejlepší projekce),
+           Tabulka (skutečné pořadí: výhra + top 5 skóre), Top5_hranice, Legenda_role.
+  Zdroj:   5_roster_espn_league_y.xlsx (starters_by_week, matchup_schedule),
+           2_proj_espn_global_w_NN (pool_proj_current, market_lines_current),
+           4_scoring_calc_league_w_NN (week_ctp_current + week_actual_calc všech týdnů),
+           1_stats_nflverse_global_y_2026 (player_usage_weekly, player_stats_weekly,
+           depth_chart_current), 1_stats_nflverse_pbp_y_2026.csv (returny).
            Navíc 1 živé volání na jersey čísla (fetch_espn_team_jersey_numbers).
-  Cíl:     A_week_focus_w_NN.xlsx (Focus).
+  Cíl:     A_week_focus_w_NN.xlsx (Focus, Role_Check, Cíl týdne, Tabulka, Top5_hranice, Legenda_role).
   Příkaz:  python run_analyze_week_focus.py                   (aktuální týden)
            python run_analyze_week_focus.py --week 4
   ESPN:    ANO
@@ -73,7 +80,9 @@ run_analyze_free_agents.py
   Zdroj:   2_proj_espn_global_w_NN.xlsx, 5_roster_espn_league_y.xlsx, živé ESPN
            volání na FREEAGENT/WAIVERS pool a transakční pravidla.
   Cíl:     A_free_agent_analysis_w_NN.xlsx (+ vstupní free_agent_notes_w_NN.csv,
-           pokud existuje).
+           pokud existuje). Od 2026-11-25 list Role_Check (naši hráči + kandidáti
+           podle hodnoty) a sloupce role_flags/xfp_l3/... v listech Doporučení,
+           Volní hráči a Naše soupiska.
   Příkaz:  python run_analyze_free_agents.py                  (aktuální/nejbližší týden)
   ESPN:    ANO
 
@@ -88,10 +97,29 @@ run_analyze_week_review.py   — až PO odehrání týdne
            2_proj_espn_global_w_NN.xlsx (pool_proj_log, week_proj_log),
            4_scoring_external_league_w_NN.xlsx (week_score_log),
            1_stats_nflverse_global_y_2026.xlsx (player_usage_weekly).
-  Cíl:     A_week_review_w_NN.xlsx (Teams, Players, Estimate_History, Free_Agents, Legend).
+           Od 2026-11-25: skutečná tabulka ligy (1 bod výhra + 1 bod top 5 skóre
+           týdne), hranice top 5, a kontrola Claudova doporučení sestavy ze
+           vstupu claude_recommendations_w_NN.csv (kořen repo; sloupce player_name,
+           recommendation START/BENCH, reason, post_mortem) — proti skutečné
+           a nejlepší sestavě, s pravděpodobnou příčinou chyby z flagů role PŘED týdnem.
+  Cíl:     A_week_review_w_NN.xlsx (Teams, Tabulka, Top5_hranice, Doporučení_kontrola,
+           Doporučení_souhrn, Players, Estimate_History, Free_Agents, Legend).
   Příkaz:  python run_analyze_week_review.py                  (poslední odehraný týden)
            python run_analyze_week_review.py --week 3
   ESPN:    NE (čte jen už stažená data)
+
+1.3 Týdenní rozhodovací proces (zavedeno 2026-11-25, podrobně FANTASY.md §11)
+-----------------------------------------------------------------------------
+  Po MNF (út/st):  run_refresh_all.py -> run_analyze_week_review.py --week N
+                   (+ doplnit post_mortem do claude_recommendations_w_NN.csv a pustit znovu)
+                   -> run_analyze_free_agents.py -> run_analyze_players_summary.py all
+                   -> run_analyze_week_focus.py --week N+1
+  St noc ESPN zpracuje waivery; od čt rána jsou volní hráči FREEAGENT (kdo dřív přijde).
+  Před PRVNÍM výkopem týdne (čt, o svátcích i čt odpoledne + pá): rozhodnout hráče
+  z čt/pá/so zápasů (lock_note na Focus) — po výkopu je hráč zamčený.
+  Doporučení sestavy zapsat do claude_recommendations_w_NN.csv HNED, ne zpětně.
+  Před nedělí: znovu refresh (zranění, neaktivní) a kontrola Focus.
+  Reporty nepřepisovat: nová verze téhož týdne = soubor s příponou (_v2, _<datum>).
 
 run_analyze_scoring_analysis.py   — až PO odehrání týdne
   Popis:   "Actuals" protějšek k scoring_prediction — skutečně naskórovaný týden,
@@ -275,3 +303,5 @@ run_fetch_hard_stats.py --season YYYY
 ================================================================================
 python -m unittest discover -p "test_*.py"
   Žádný test nedělá živé síťové volání. Spustit před i po jakékoliv úpravě kódu.
+  Na tomhle počítači (od 11/2026): `py -3.12 -m unittest discover -p "test_*.py"`
+  (375 testů k 2026-11-25). Git není na PATH.
